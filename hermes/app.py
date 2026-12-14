@@ -7,6 +7,7 @@ every other module free of global state and easy to test in isolation.
 from __future__ import annotations
 
 from .agent import Agent
+from .approval import ApprovalPolicy, Approver, DenyAll
 from .config import Settings
 from .context import ContextCompressor
 from .llm.base import LLMClient, Message
@@ -30,7 +31,13 @@ def build_agent(
     *,
     llm: LLMClient | None = None,
     messages: list[Message] | None = None,
+    approver: Approver | None = None,
 ) -> Agent:
+    """Build an agent.
+
+    Without an ``approver``, calls that need approval are denied (``DenyAll``):
+    a missing approver must never mean that everything runs unattended.
+    """
     settings.ensure_dirs()
     llm = llm or create_llm(settings)
     sandbox = Sandbox(
@@ -58,4 +65,5 @@ def build_agent(
         max_steps=settings.max_agent_steps,
         max_tool_output=settings.max_tool_output,
         compressor=compressor,
+        policy=ApprovalPolicy(settings.mode, approver or DenyAll()),
     )

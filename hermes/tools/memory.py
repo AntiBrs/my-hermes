@@ -10,6 +10,7 @@ mode writing requires the user's approval.
 from __future__ import annotations
 
 from .context import ToolContext
+from .preview import Preview, unified_diff
 from .registry import tool
 
 
@@ -21,7 +22,12 @@ def read_memory(ctx: ToolContext) -> str:
     return ctx.memory_file.read_text(encoding="utf-8") or "Memory is empty."
 
 
-@tool(mutating=True)
+def _preview_memory(ctx: ToolContext, content: str) -> Preview:
+    old = ctx.memory_file.read_text(encoding="utf-8") if ctx.memory_file.exists() else ""
+    return Preview("diff", "Update persistent memory", unified_diff(old, content, "MEMORY.md"))
+
+
+@tool(mutating=True, preview=_preview_memory)
 def write_memory(ctx: ToolContext, content: str) -> str:
     """Replace the persistent memory. Store only information that stays useful long-term.
 

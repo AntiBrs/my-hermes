@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from hermes.approval import Mode
 from hermes.config import Settings
 from hermes.llm.base import Completion, Message, Usage
 from hermes.sandbox import Sandbox
@@ -77,6 +78,7 @@ def settings(tmp_path: Path) -> Settings:
         workspace_dir=tmp_path / "workspace",
         data_dir=tmp_path / "data",
         skills_dir=skills,
+        mode=Mode.AUTO,
     )
     result.ensure_dirs()
     return result

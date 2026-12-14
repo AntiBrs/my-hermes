@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .context import ToolContext, ToolError
+from .preview import Preview, unified_diff
 from .registry import tool
 
 
@@ -50,7 +51,31 @@ def read_file(ctx: ToolContext, path: str) -> str:
     return _read_text(ctx, path)
 
 
-@tool(mutating=True)
+def _current_text(ctx: ToolContext, path: str) -> str:
+    file_path = ctx.resolve(path)
+    return file_path.read_text(encoding="utf-8") if file_path.is_file() else ""
+
+
+def _preview_write(ctx: ToolContext, path: str, content: str) -> Preview:
+    old = _current_text(ctx, path)
+    title = f"Overwrite {path}" if ctx.resolve(path).exists() else f"Create {path}"
+    return Preview("diff", title, unified_diff(old, content, path))
+
+
+def _preview_edit(ctx: ToolContext, path: str, old_text: str, new_text: str) -> Preview:
+    old = _current_text(ctx, path)
+    if not old_text or old.count(old_text) != 1:
+        return Preview(
+            "text",
+            f"Edit {path}",
+            "The text to replace was not found exactly once, so this edit will fail.",
+        )
+    return Preview(
+        "diff", f"Edit {path}", unified_diff(old, old.replace(old_text, new_text, 1), path)
+    )
+
+
+@tool(mutating=True, preview=_preview_write)
 def write_file(ctx: ToolContext, path: str, content: str) -> str:
     """Create a file, or completely overwrite an existing one, in the workspace.
 
@@ -70,7 +95,7 @@ def write_file(ctx: ToolContext, path: str, content: str) -> str:
     return f"{verb} {ctx.display_path(file_path)} ({lines} {unit})."
 
 
-@tool(mutating=True)
+@tool(mutating=True, preview=_preview_edit)
 def edit_file(ctx: ToolContext, path: str, old_text: str, new_text: str) -> str:
     """Replace one exact, unique text fragment in an existing workspace file.
 

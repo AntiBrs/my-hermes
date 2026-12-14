@@ -32,10 +32,12 @@ from dataclasses import dataclass, field
 from typing import Any, Union
 
 from .context import ToolContext, ToolError
+from .preview import Preview
 
 __all__ = ["Tool", "ToolContext", "ToolError", "ToolRegistry", "ToolResult", "tool"]
 
 ToolFunction = Callable[..., str]
+PreviewFunction = Callable[..., Preview]
 
 _JSON_TYPES: dict[type, str] = {
     str: "string",
@@ -60,6 +62,8 @@ class Tool:
     # Mutating tools change state (files, memory, processes). They are
     # removed in read-only mode and need approval in "ask" mode.
     mutating: bool = False
+    # Describes what a call would do, for the approval prompt.
+    preview: PreviewFunction | None = None
 
     def schema(self) -> dict[str, Any]:
         """Return the tool in the OpenAI-style function-calling format."""
@@ -185,10 +189,14 @@ _MARKER = "__hermes_tool__"
 class _ToolSpec:
     name: str | None
     mutating: bool
+    preview: PreviewFunction | None
 
 
 def tool(
-    name: str | None = None, *, mutating: bool = False
+    name: str | None = None,
+    *,
+    mutating: bool = False,
+    preview: PreviewFunction | None = None,
 ) -> Callable[[ToolFunction], ToolFunction]:
     """Mark a function as a tool. ``ToolRegistry.add`` turns it into a ``Tool``.
 
@@ -197,7 +205,7 @@ def tool(
     """
 
     def decorator(function: ToolFunction) -> ToolFunction:
-        setattr(function, _MARKER, _ToolSpec(name, mutating))
+        setattr(function, _MARKER, _ToolSpec(name, mutating, preview))
         return function
 
     return decorator
@@ -224,6 +232,7 @@ class ToolRegistry:
             parameters=build_parameters(function),
             function=function,
             mutating=spec.mutating,
+            preview=spec.preview,
         )
         self._tools[tool_name] = registered
         return registered
@@ -249,6 +258,28 @@ class ToolRegistry:
 
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools.values()]
+
+    def check(self, name: str, arguments: Any) -> str | None:
+        """Return an error message if the call is invalid, without running it."""
+        tool = self.get(name)
+        if tool is None:
+            return f"Error: unknown tool {name!r}. Available tools: {', '.join(self._tools)}."
+        try:
+            validate_arguments(tool, arguments)
+        except ToolError as error:
+            return f"Error: {error}"
+        return None
+
+    def preview(self, name: str, arguments: dict[str, Any], ctx: ToolContext) -> Preview:
+        """Describe what a (valid) call would do. Never raises."""
+        tool = self.get(name)
+        if tool is not None and tool.preview is not None:
+            try:
+                return tool.preview(ctx, **arguments)
+            except Exception as error:
+                return Preview("text", f"{name} (preview unavailable)", f"{error}")
+        lines = "\n".join(f"{key}: {value}" for key, value in arguments.items())
+        return Preview("text", name, lines or "(no arguments)")
 
     def execute(self, name: str, arguments: Any, ctx: ToolContext) -> ToolResult:
         """Validate and run a tool. Never raises: errors become results."""

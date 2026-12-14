@@ -8,8 +8,11 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from .approval import ApprovalPolicy, ApprovalRequest, Mode, denial_message
 from .context import ContextCompressor
 from .events import (
+    ApprovalRequested,
+    ApprovalResolved,
     AssistantMessage,
     ContextCompressed,
     Event,
@@ -52,6 +55,7 @@ class Agent:
         max_steps: int = 20,
         max_tool_output: int = 12_000,
         compressor: ContextCompressor | None = None,
+        policy: ApprovalPolicy | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools
@@ -59,6 +63,8 @@ class Agent:
         self.max_steps = max_steps
         self.max_tool_output = max_tool_output
         self.compressor = compressor
+        # Without a policy every tool runs unattended (``auto`` mode).
+        self.policy = policy or ApprovalPolicy(Mode.AUTO)
         self.messages: list[Message] = messages or [{"role": "system", "content": system_prompt}]
         self._listeners: list[Listener] = []
         self._cancel = threading.Event()
@@ -115,13 +121,17 @@ class Agent:
         self.emit(TurnFinished(answer))
         return answer
 
+    def available_tools(self) -> ToolRegistry:
+        """The tools the model may use under the current permission mode."""
+        return self.tools.subset(self.policy.is_available)
+
     def _loop(self) -> str:
         for step in range(1, self.max_steps + 1):
             self._check_cancelled()
             self.emit(LlmCallStarted(step))
             completion = self.llm.complete(
                 self.messages,
-                self.tools.schemas(),
+                self.available_tools().schemas(),
                 on_text=lambda text: self.emit(TextDelta(text)),
             )
             message = completion.message
@@ -160,8 +170,33 @@ class Agent:
 
         self.emit(ToolCallStarted(call_id, name, arguments))
         started = time.perf_counter()
-        result = self.tools.execute(name, arguments, self.tool_context)
+        result = self._authorize(name, arguments) or self.tools.execute(
+            name, arguments, self.tool_context
+        )
         self._finish_tool_call(call_id, name, result, started)
+
+    def _authorize(self, name: str, arguments: dict[str, Any]) -> ToolResult | None:
+        """Return a refusal result, or None if the call may run.
+
+        Invalid calls are rejected before the user is asked, so nobody is
+        asked to approve something that would fail anyway.
+        """
+        tool = self.tools.get(name)
+        if tool is not None and not self.policy.is_available(tool):
+            return ToolResult(False, f"Error: {name} is disabled in read-only mode.")
+        problem = self.tools.check(name, arguments)
+        if problem:
+            return ToolResult(False, problem)
+        if tool is None or not self.policy.needs_approval(tool):
+            return None
+
+        request = ApprovalRequest(
+            name, arguments, self.tools.preview(name, arguments, self.tool_context)
+        )
+        self.emit(ApprovalRequested(request.id, name, arguments, request.preview.to_dict()))
+        response = self.policy.review(request)
+        self.emit(ApprovalResolved(request.id, response.decision.value, response.feedback))
+        return None if response.approved else ToolResult(False, denial_message(response))
 
     def _finish_tool_call(
         self, call_id: str, name: str, result: ToolResult, started: float

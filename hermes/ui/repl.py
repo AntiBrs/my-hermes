@@ -14,9 +14,11 @@ from rich.table import Table
 
 from .. import __version__
 from ..agent import Agent
+from ..approval import Mode
 from ..config import Settings
 from ..llm.base import LLMError
 from ..llm.factory import create_llm
+from .approve import TerminalApprover
 from .render import TerminalRenderer
 
 ReadInput = Callable[[str], str]
@@ -51,6 +53,11 @@ class ChatApp:
         self.renderer = TerminalRenderer(self.console)
         agent.subscribe(self.renderer)
         self._read_input = read_input or self._default_reader()
+        # The terminal app is the one that can ask the user, so it installs
+        # its approver into the agent's policy.
+        agent.policy.approver = TerminalApprover(
+            self.console, self._read_input, self.renderer.pause
+        )
         self.commands: dict[str, Command] = {}
         for command in _BUILTIN_COMMANDS:
             self.add_command(command)
@@ -100,7 +107,8 @@ class ChatApp:
     # --- presentation --------------------------------------------------
 
     def status_line(self) -> str:
-        return f"{self.agent.llm.provider} · {self.agent.llm.model}"
+        llm, mode = self.agent.llm, self.agent.policy.mode.value
+        return f"{llm.provider} · {llm.model} · {mode} mode"
 
     def print_banner(self) -> None:
         sandbox_problem = self.agent.tool_context.sandbox.check()
@@ -181,6 +189,22 @@ def _model(app: ChatApp, argument: str) -> None:
     app.console.print(f"Switched to [cyan]{app.status_line()}[/].")
 
 
+def _mode(app: ChatApp, argument: str) -> None:
+    if not argument:
+        app.console.print(
+            f"Mode: [cyan]{app.agent.policy.mode.value}[/]. "
+            "Options: ask (approve changes), auto (no prompts), read-only."
+        )
+        return
+    try:
+        app.agent.policy.mode = Mode.parse(argument)
+    except ValueError as error:
+        app.console.print(f"[red]{error}[/]")
+        return
+    app.agent.policy.always_allowed.clear()
+    app.console.print(f"Mode set to [cyan]{app.agent.policy.mode.value}[/].")
+
+
 def _reset(app: ChatApp, _: str) -> None:
     app.agent.reset()
     app.console.print("[dim]Started a new conversation.[/]")
@@ -199,6 +223,7 @@ _BUILTIN_COMMANDS = [
     Command("tools", "List the tools Hermes can use.", _tools),
     Command("memory", "Show the persistent memory.", _memory),
     Command("model", "Show or switch the model.", _model, "[name]"),
+    Command("mode", "Show or set the permission mode.", _mode, "[ask|auto|read-only]"),
     Command("reset", "Start a new conversation.", _reset),
     Command("clear", "Clear the screen.", _clear),
     Command("exit", "Quit Hermes.", _exit),

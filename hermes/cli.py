@@ -9,6 +9,7 @@ from rich.console import Console
 
 from . import __version__
 from .app import build_agent
+from .approval import Mode
 from .config import Settings
 from .llm.base import LLMError
 from .llm.factory import PROVIDERS
@@ -27,6 +28,12 @@ def _add_common_options(parser: argparse.ArgumentParser, *, subcommand: bool = F
     parser.add_argument("--model", default=default, help="model name (overrides HERMES_MODEL)")
     parser.add_argument(
         "--workspace", default=default, help="workspace folder (overrides HERMES_WORKSPACE)"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=[mode.value for mode in Mode],
+        default=default,
+        help="ask: approve each change (default), auto: no prompts, read-only: no changes",
     )
 
 
@@ -52,6 +59,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["HERMES_MODEL"] = args.model
     if args.workspace:
         overrides["HERMES_WORKSPACE"] = args.workspace
+    if args.mode:
+        overrides["HERMES_MODE"] = args.mode
     return Settings.from_env(overrides=overrides)
 
 

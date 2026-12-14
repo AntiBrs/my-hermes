@@ -81,4 +81,19 @@ class TurnFailed(Event):
     error: str
 
 
+@dataclass(frozen=True)
+class ApprovalRequested(Event):
+    request_id: str
+    tool: str
+    arguments: dict[str, Any]
+    preview: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ApprovalResolved(Event):
+    request_id: str
+    decision: str
+    feedback: str | None = None
+
+
 Listener = Callable[[Event], None]

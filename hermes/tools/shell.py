@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from .context import ToolContext, ToolError
+from .preview import Preview
 from .registry import tool
 
 
-@tool(mutating=True)
+def _preview_shell(ctx: ToolContext, command: str) -> Preview:
+    return Preview("command", "Run in the sandbox", command)
+
+
+@tool(mutating=True, preview=_preview_shell)
 def execute_shell(ctx: ToolContext, command: str) -> str:
     """Run a non-interactive shell command in the isolated Docker sandbox.
 

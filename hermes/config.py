@@ -9,6 +9,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .approval import Mode
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -45,6 +47,9 @@ class Settings:
     reasoning_effort: str | None = "medium"
     # For the "openai" provider: any OpenAI-compatible server, e.g. Ollama.
     openai_base_url: str | None = None
+
+    # Permission mode: ask (approve each change), auto, or read-only.
+    mode: Mode = Mode.ASK
 
     max_agent_steps: int = 20
     max_tool_output: int = 12_000
@@ -103,6 +108,7 @@ class Settings:
             model=model,
             reasoning_effort=effort or None,
             openai_base_url=env.get("OPENAI_BASE_URL", "").strip() or None,
+            mode=Mode.parse(env.get("HERMES_MODE", "") or cls.mode.value),
             max_agent_steps=_int(env, "HERMES_MAX_STEPS", cls.max_agent_steps),
             sandbox_image=env.get("SANDBOX_IMAGE", cls.sandbox_image),
             sandbox_timeout_seconds=_int(

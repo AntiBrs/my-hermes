@@ -112,6 +112,8 @@ def open_session(
     agent = build_agent(settings, llm=llm, messages=messages, approver=approver)
     if resume is None:
         meta = SessionMeta(new_session_id(), agent.llm.provider, agent.llm.model)
-    recorder = SessionRecorder(store, meta, agent, PriceTable.load(settings.prices_file))
+    recorder = SessionRecorder(
+        store, meta, agent, PriceTable.load(settings.prices_file, local=settings.local_model)
+    )
     agent.subscribe(recorder)
     return Session(agent, recorder)

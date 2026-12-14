@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -81,6 +82,13 @@ class Settings:
     @property
     def prices_file(self) -> Path:
         return self.data_dir / "prices.json"
+
+    @property
+    def local_model(self) -> bool:
+        """Whether the model runs on this machine (e.g. Ollama), so it costs nothing."""
+        if self.provider != "openai" or not self.openai_base_url:
+            return False
+        return urlsplit(self.openai_base_url).hostname in {"localhost", "127.0.0.1", "::1"}
 
     @classmethod
     def from_env(

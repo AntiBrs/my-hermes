@@ -14,7 +14,7 @@ from hermes.approval import ApprovalRequest, ApprovalResponse, Decision, Mode
 from hermes.config import Settings
 from hermes.events import Event
 from hermes.tools import ToolContext, build_default_registry
-from hermes.tools.preview import Preview
+from hermes.tools.preview import Preview, unified_diff
 from hermes.ui.approve import TerminalApprover
 
 from .conftest import ScriptedLLM, assistant, tool_call
@@ -162,6 +162,12 @@ def test_write_preview_shows_a_diff_against_the_current_file(
     assert preview.title == "Overwrite a.py"
     assert "--- a/a.py" in preview.content
     assert "-y = 2\n+y = 3" in preview.content
+
+
+def test_diff_marks_a_missing_final_newline() -> None:
+    diff = unified_diff("one\ntwo", "one\ntwo\nthree\n", "notes.md")
+    assert "-two\n\\ No newline at end of file\n+two\n+three\n" in diff
+    assert "\\ No newline" not in unified_diff("a\n", "b\n", "x.txt")
 
 
 def test_edit_preview(ctx: ToolContext, workspace: Path) -> None:

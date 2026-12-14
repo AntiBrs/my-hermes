@@ -16,13 +16,14 @@ diff.
 | 7 | Sessions, tracing, cost | `3f8b2aa` | 11 | +651 / −10 |
 | 11 | Web interface | `dc0914b` | 10 | +2201 / −0 |
 | 7b | Token-based context management | see below | 21 | +1162 / −203 |
+| — | Fixes from the live test | see below | 9 | small |
 
 The commits are in the order they were made. The restructure (3) came before the tests (2) so
 that the tests were written once, against the final layout. Providers (6) came before the
 terminal UI (4) because the UI needed streaming.
 
 The proof of concept was about 1,100 lines of Python in 6 flat files, with no tests. The branch
-ends with about 6,000 lines of Python (package and tests), 1,300 lines of web frontend, and 162
+ends with about 6,000 lines of Python (package and tests), 1,300 lines of web frontend, and 164
 passing tests.
 
 ---
@@ -271,6 +272,20 @@ a 12,000-character file twice per turn. It made 180 model calls, trimmed in 12 b
 **no summaries**. The largest request was 91,470 tokens, under the 91,750 budget. The old
 message-count trigger would have summarised about 30 times. Summary quality itself is still
 untested against a real model; that belongs to the evaluation benchmark (idea 10).
+
+---
+
+## Fixes from the live test
+
+A short live test with a local model (Qwen3 1.7B on Ollama), in both interfaces, found two
+display issues:
+
+| File | Change |
+| --- | --- |
+| `hermes/tools/preview.py` | When a file's last line had no newline and a change added one, the diff showed that line as removed and added again, with no visible difference. Diffs now include git's `\ No newline at end of file` marker. |
+| `hermes/web/static/app.js` | The marker line is shown in the muted diff style. |
+| `hermes/config.py`, `hermes/pricing.py`, `hermes/app.py`, `hermes/ui/repl.py` | A model served from this machine (`OPENAI_BASE_URL` on localhost) was reported as "unpriced", and `/cost` suggested adding a price for it. Such models now count as free (a price in `data/prices.json` still wins), and `/cost` labels the total "(local model)". |
+| `tests/test_approval.py`, `tests/test_sessions.py` | Tests for both. |
 
 ---
 

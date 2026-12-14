@@ -259,7 +259,8 @@ def _cost(app: ChatApp, _: str) -> None:
     table = Table(show_header=False, box=None, padding=(0, 2))
     table.add_row("Input tokens", f"{meta.input_tokens:,}")
     table.add_row("Output tokens", f"{meta.output_tokens:,}")
-    table.add_row("Estimated cost", format_cost(meta.cost_usd))
+    cost = format_cost(meta.cost_usd)
+    table.add_row("Estimated cost", f"{cost} (local model)" if app.settings.local_model else cost)
     app.console.print(table)
     if meta.unpriced_calls:
         app.console.print(

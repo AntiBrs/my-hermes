@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,24 @@ def test_unknown_models_are_counted_as_unpriced(settings: Settings) -> None:
     session.agent.run("hello")
     assert session.meta.unpriced_calls == 1
     assert session.meta.cost_usd == 0
+
+
+def test_local_models_are_free_unless_priced(settings: Settings, tmp_path: Path) -> None:
+    local = replace(settings, provider="openai", openai_base_url="http://localhost:11434/v1")
+    remote = replace(settings, provider="openai", openai_base_url="https://api.example.com/v1")
+    assert local.local_model
+    assert not remote.local_model
+    assert not replace(settings, provider="groq").local_model
+
+    session = open_session(local, llm=ScriptedLLM([assistant("hi")], model="qwen3:1.7b"))
+    session.agent.run("hello")
+    assert session.meta.unpriced_calls == 0
+    assert session.meta.cost_usd == 0
+
+    override = tmp_path / "prices.json"
+    override.write_text(json.dumps({"qwen3:1.7b": {"input": 1, "output": 1}}), encoding="utf-8")
+    priced = PriceTable.load(override, local=True)
+    assert priced.estimate("qwen3:1.7b", Usage(1_000_000, 0)) == pytest.approx(1.0)
 
 
 def test_resume_continues_the_conversation(settings: Settings) -> None:

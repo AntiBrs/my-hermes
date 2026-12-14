@@ -238,7 +238,7 @@
       if (line.startsWith("+++") || line.startsWith("---")) cls = "diff-file";
       else if (line.startsWith("+")) cls = "diff-add";
       else if (line.startsWith("-")) cls = "diff-del";
-      else if (line.startsWith("@@")) cls = "diff-hunk";
+      else if (line.startsWith("@@") || line.startsWith("\\")) cls = "diff-hunk";
       pre.appendChild(el("span", cls, line + "\n"));
     });
     return pre;

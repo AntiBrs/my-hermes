@@ -39,12 +39,14 @@ DEFAULT_PRICES: dict[str, Price] = {
 
 
 class PriceTable:
-    def __init__(self, prices: dict[str, Price] | None = None) -> None:
+    def __init__(self, prices: dict[str, Price] | None = None, *, local: bool = False) -> None:
         self.prices = dict(DEFAULT_PRICES if prices is None else prices)
+        # A model served from this machine costs nothing unless a price is set.
+        self.local = local
 
     @classmethod
-    def load(cls, override_file: Path | None) -> PriceTable:
-        table = cls()
+    def load(cls, override_file: Path | None, *, local: bool = False) -> PriceTable:
+        table = cls(local=local)
         if override_file and override_file.is_file():
             raw = json.loads(override_file.read_text(encoding="utf-8"))
             for model, price in raw.items():
@@ -55,7 +57,7 @@ class PriceTable:
         """Return the estimated cost in USD, or None if the model's price is unknown."""
         price = self.prices.get(model)
         if price is None:
-            return None
+            return 0.0 if self.local else None
         return (usage.input_tokens * price.input + usage.output_tokens * price.output) / 1_000_000
 
 

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="hermes-token" content="{{TOKEN}}">
+  <title>Hermes</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css?v={{VERSION}}">
+</head>
+<body>
+  <div class="app">
+    <!-- Sessions -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">H</span>
+        <div>
+          <div class="brand-name">Hermes</div>
+          <div class="brand-sub">v{{VERSION}}</div>
+        </div>
+      </div>
+      <button id="new-session" class="button primary wide" type="button">+ New session</button>
+      <div class="section-label">Sessions</div>
+      <nav id="session-list" class="session-list" aria-label="Sessions"></nav>
+    </aside>
+
+    <!-- Conversation -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="session-title">New session</h1>
+          <div class="topbar-meta">
+            <span id="model-badge" class="badge"></span>
+            <span id="usage" class="muted"></span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <label class="mode-picker" title="Permission mode">
+            <span class="muted">Mode</span>
+            <select id="mode-select">
+              <option value="ask">Ask before changes</option>
+              <option value="auto">Auto</option>
+              <option value="read-only">Read-only</option>
+            </select>
+          </label>
+          <button id="stop" class="button danger" type="button" hidden>Stop</button>
+        </div>
+      </header>
+
+      <div id="banner" class="banner" hidden></div>
+
+      <section id="chat" class="chat" aria-live="polite">
+        <div id="empty-state" class="empty-state">
+          <div class="empty-mark">H</div>
+          <h2>What should we build?</h2>
+          <p class="muted">Hermes reads and writes files in your workspace and runs code in an isolated Docker sandbox.
+            In <strong>Ask</strong> mode you approve every change first.</p>
+          <div class="suggestions">
+            <button type="button" class="suggestion">Write a Python script that prints the first 20 primes and run it</button>
+            <button type="button" class="suggestion">List the files in the workspace and summarise the project</button>
+            <button type="button" class="suggestion">Write a C++ quicksort, compile it with g++ and benchmark it</button>
+          </div>
+        </div>
+      </section>
+
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="Ask Hermes to do something…  (Enter to send, Shift+Enter for a new line)" aria-label="Message"></textarea>
+        <button id="send" class="button primary" type="submit">Send</button>
+      </form>
+    </main>
+
+    <!-- Activity and files -->
+    <aside class="panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="activity" role="tab" type="button">Activity</button>
+        <button class="tab" data-tab="files" role="tab" type="button">Files</button>
+      </div>
+      <div id="tab-activity" class="tab-body">
+        <div class="stats">
+          <div class="stat"><div class="stat-value" id="stat-calls">0</div><div class="stat-label">model calls</div></div>
+          <div class="stat"><div class="stat-value" id="stat-tools">0</div><div class="stat-label">tool calls</div></div>
+          <div class="stat"><div class="stat-value" id="stat-tokens">0</div><div class="stat-label">tokens</div></div>
+          <div class="stat"><div class="stat-value" id="stat-cost">$0</div><div class="stat-label">est. cost</div></div>
+        </div>
+        <ol id="timeline" class="timeline"></ol>
+      </div>
+      <div id="tab-files" class="tab-body" hidden>
+        <div class="files-header">
+          <span id="workspace-root" class="muted mono small"></span>
+          <button id="refresh-files" class="button ghost small" type="button">Refresh</button>
+        </div>
+        <ul id="file-tree" class="file-tree"></ul>
+        <div id="file-viewer" class="file-viewer" hidden>
+          <div class="file-viewer-header">
+            <span id="file-viewer-path" class="mono small"></span>
+            <button id="file-viewer-close" class="button ghost small" type="button">Close</button>
+          </div>
+          <pre id="file-viewer-content" class="code"></pre>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <script src="/static/markdown.js?v={{VERSION}}"></script>
+  <script src="/static/app.js?v={{VERSION}}"></script>
+</body>
+</html>

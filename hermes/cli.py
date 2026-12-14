@@ -56,6 +56,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="continue a saved session (the most recent one if no ID is given)",
     )
 
+    web = subcommands.add_parser("web", help="start the browser interface")
+    _add_common_options(web, subcommand=True)
+    web.add_argument(
+        "--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)"
+    )
+    web.add_argument("--port", type=int, default=8765, help="port to listen on (default: 8765)")
+    web.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+
     sessions = subcommands.add_parser("sessions", help="list or delete saved sessions")
     _add_common_options(sessions, subcommand=True)
     sessions.add_argument("--delete", metavar="ID", help="delete a saved session")
@@ -84,6 +92,18 @@ def run_chat(settings: Settings, console: Console, resume: str | None = None) ->
         console.print(f"[red]{error.args[0]}[/]")
         return 1
     return ChatApp(settings, session.agent, console=console, recorder=session.recorder).run()
+
+
+def run_web(settings: Settings, console: Console, host: str, port: int, browser: bool) -> int:
+    from .web.server import serve
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(
+            f"[yellow]Warning:[/] listening on {host} makes Hermes reachable from other "
+            "machines. Anyone who obtains the page can run commands in your sandbox."
+        )
+    serve(settings, host=host, port=port, open_browser=browser)
+    return 0
 
 
 def run_sessions(settings: Settings, console: Console, delete: str | None) -> int:
@@ -128,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = settings_from_args(args)
         if args.command == "sessions":
             return run_sessions(settings, console, args.delete)
+        if args.command == "web":
+            return run_web(settings, console, args.host, args.port, not args.no_browser)
         return run_chat(settings, console, getattr(args, "resume", None))
     except ValueError as error:
         console.print(f"[red]Configuration error:[/] {error}")

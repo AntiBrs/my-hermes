@@ -2,7 +2,10 @@
 
 Translation between the internal chat format and Anthropic's format:
 
-* System messages become the top-level ``system`` field.
+* System messages become blocks of the top-level ``system`` field. The
+  first one is the fixed system prompt and carries its own cache
+  breakpoint, so the tools and the prompt stay cached when a context
+  summary (a later system message) is replaced.
 * Assistant tool calls become ``tool_use`` content blocks.
 * Tool results become ``tool_result`` blocks. Consecutive results are sent
   together in one user message, as the API expects for parallel tool use.
@@ -13,8 +16,13 @@ The internal format has no place for them, so the adapter keeps the
 original content blocks of each response under the internal key
 ``_provider_content`` and replays them when that message is sent again.
 A thinking block is only valid while everything before it in the
-conversation is unchanged, so ``ContextCompressor`` drops this key from
-every message it keeps after rewriting older history.
+conversation is unchanged, so ``ContextManager`` drops this key from
+every message after the first one it edits.
+
+Requests that do not fit in the context window raise
+``ContextWindowExceeded``, so the agent can shorten the conversation. The
+API's error message for this is not a stable interface and is not parsed;
+the token-counting endpoint is asked instead.
 """
 
 from __future__ import annotations
@@ -22,7 +30,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .base import Completion, LLMError, Message, TextCallback, Usage
+from .base import Completion, ContextWindowExceeded, LLMError, Message, TextCallback, Usage
+from .limits import context_window_for
 
 PROVIDER = "anthropic"
 DEFAULT_MAX_TOKENS = 64_000
@@ -44,6 +53,10 @@ _PRE_FALLBACK_DROP = {"thinking", "redacted_thinking", "tool_use", "server_tool_
 
 # How often to re-issue a turn whose tool-call JSON the SDK could not parse.
 _MAX_JSON_RETRIES = 2
+
+# Requests whose rough size is above this share of the window are counted
+# exactly before they are sent.
+_PREFLIGHT_SHARE = 0.8
 
 
 def supports_fallback(model: str) -> bool:
@@ -90,8 +103,8 @@ def _assistant_blocks(message: Message) -> list[dict[str, Any]]:
     return blocks
 
 
-def to_anthropic(messages: list[Message]) -> tuple[str, list[dict[str, Any]]]:
-    """Return (system prompt, Anthropic messages)."""
+def to_anthropic(messages: list[Message]) -> tuple[list[str], list[dict[str, Any]]]:
+    """Return (system texts in order, Anthropic messages)."""
     system_parts: list[str] = []
     wire: list[dict[str, Any]] = []
 
@@ -124,7 +137,7 @@ def to_anthropic(messages: list[Message]) -> tuple[str, list[dict[str, Any]]]:
             else:
                 wire.append({"role": "user", "content": [result]})
 
-    return "\n\n".join(part for part in system_parts if part), wire
+    return [part for part in system_parts if part], wire
 
 
 def sanitize_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -186,11 +199,13 @@ class AnthropicClient:
         *,
         effort: str | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        context_window: int | None = None,
     ) -> None:
         self.client = client
         self.model = model
         self.effort = effort
         self.max_tokens = max_tokens
+        self.context_window = context_window or context_window_for(model)
 
     def build_request(
         self, messages: list[Message], tools: list[dict[str, Any]] | None
@@ -206,7 +221,11 @@ class AnthropicClient:
             "cache_control": {"type": "ephemeral"},
         }
         if system:
-            request["system"] = system
+            blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in system]
+            # An explicit breakpoint on the fixed system prompt (tools render
+            # before it, so they are included) survives any later change.
+            blocks[0]["cache_control"] = {"type": "ephemeral"}
+            request["system"] = blocks
         if tools:
             request["tools"] = convert_tools(tools)
         if self.effort:
@@ -225,6 +244,10 @@ class AnthropicClient:
         import anthropic
 
         request = self.build_request(messages, tools)
+        if _rough_tokens(request) > self.context_window * _PREFLIGHT_SHARE and self._too_long(
+            request
+        ):
+            raise ContextWindowExceeded("The request is larger than Claude's context window.")
         for attempt in range(_MAX_JSON_RETRIES + 1):
             try:
                 with self.client.beta.messages.stream(**request) as stream:
@@ -245,10 +268,19 @@ class AnthropicClient:
                 ) from error
             except anthropic.RateLimitError as error:
                 raise LLMError("Anthropic rate limit reached. Wait a moment and retry.") from error
+            except anthropic.BadRequestError as error:
+                if self._too_long(request):
+                    raise ContextWindowExceeded(str(error)) from error
+                raise LLMError(f"Anthropic API error ({error.status_code}): {error}") from error
             except anthropic.APIStatusError as error:
                 raise LLMError(f"Anthropic API error ({error.status_code}): {error}") from error
             except anthropic.APIConnectionError as error:
                 raise LLMError(f"Could not reach the Anthropic API: {error}") from error
+
+        if final.stop_reason == "model_context_window_exceeded":
+            # The input fitted, but the reply ran into the end of the window.
+            # Shortening the history and asking again is the only remedy.
+            raise ContextWindowExceeded("Claude's reply ran out of context window.")
 
         blocks = [block.to_dict() for block in final.content]
         usage = final.usage
@@ -262,6 +294,22 @@ class AnthropicClient:
             Usage(input_tokens, usage.output_tokens or 0),
             final.stop_reason,
         )
+
+    def _too_long(self, request: dict[str, Any]) -> bool:
+        """Ask the token-counting endpoint whether the request exceeds the window."""
+        params = {
+            key: request[key] for key in ("model", "messages", "system", "tools") if key in request
+        }
+        try:
+            counted = self.client.beta.messages.count_tokens(**params)
+        except Exception:
+            return False  # cannot tell; the original error is reported instead
+        return int(counted.input_tokens) >= self.context_window
+
+
+def _rough_tokens(request: dict[str, Any]) -> int:
+    """A cheap overestimate of the request size, to decide whether to count exactly."""
+    return len(json.dumps(request, default=str)) // 3
 
 
 def create_anthropic_client(model: str, effort: str | None) -> AnthropicClient:

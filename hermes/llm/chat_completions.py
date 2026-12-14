@@ -17,11 +17,47 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .base import Completion, LLMError, Message, TextCallback, Usage, public_message
+from .base import (
+    Completion,
+    ContextWindowExceeded,
+    LLMError,
+    Message,
+    TextCallback,
+    Usage,
+    public_message,
+)
 
 # Groq rejects a response whose tool-call arguments the model wrote as
 # invalid JSON. One retry with an explicit reminder almost always fixes it.
 _TOOL_JSON_ERROR = "Failed to parse tool call arguments as JSON"
+# OpenAI and Groq report an over-long request with this error code. Other
+# compatible servers only describe it in the message, so a few common
+# phrasings are recognised as well.
+_OVERFLOW_CODES = {"context_length_exceeded"}
+_OVERFLOW_PHRASES = (
+    "context length",
+    "context window",
+    "maximum context",
+    "reduce the length of the messages",
+    "prompt is too long",
+)
+
+
+def is_context_overflow(error: BaseException) -> bool:
+    """Whether a provider error means the request did not fit in the context window."""
+    codes = {getattr(error, "code", None)}
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        codes.add(body.get("code"))
+        inner = body.get("error")
+        if isinstance(inner, dict):
+            codes.add(inner.get("code"))
+    if codes & _OVERFLOW_CODES:
+        return True
+    text = str(error).lower()
+    return any(phrase in text for phrase in _OVERFLOW_PHRASES)
+
+
 _TOOL_JSON_RETRY_PROMPT = (
     "Your previous tool call could not be parsed. Retry using valid JSON and "
     "only the parameters declared in the selected tool's schema."
@@ -155,6 +191,8 @@ class ChatCompletionsClient:
         except LLMError:
             raise
         except Exception as error:
+            if is_context_overflow(error):
+                raise ContextWindowExceeded(f"{self.provider}: {error}") from error
             if _TOOL_JSON_ERROR not in str(error):
                 raise LLMError(f"{self.provider} request failed: {error}") from error
 
@@ -168,6 +206,8 @@ class ChatCompletionsClient:
         try:
             return self._stream(retry, on_text)
         except Exception as error:
+            if is_context_overflow(error):
+                raise ContextWindowExceeded(f"{self.provider}: {error}") from error
             raise LLMError(
                 "The model produced an invalid tool call twice. Try rephrasing the request."
             ) from error

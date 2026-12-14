@@ -7,8 +7,13 @@ from typing import Any
 
 import pytest
 
-from hermes.llm.base import LLMError, Usage
-from hermes.llm.chat_completions import ChatCompletionsClient, assemble, to_wire
+from hermes.llm.base import ContextWindowExceeded, LLMError, Usage
+from hermes.llm.chat_completions import (
+    ChatCompletionsClient,
+    assemble,
+    is_context_overflow,
+    to_wire,
+)
 
 
 def chunk(
@@ -132,6 +137,29 @@ def test_invalid_tool_json_is_retried_once_with_a_reminder() -> None:
 def test_other_errors_become_llm_errors() -> None:
     client, _ = make_client([Exception("401 invalid api key")])
     with pytest.raises(LLMError, match="groq request failed: 401"):
+        client.complete([{"role": "user", "content": "hi"}])
+
+
+class ProviderError(Exception):
+    def __init__(self, message: str, code: str | None = None, body: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.body = body
+
+
+def test_context_overflow_is_recognised() -> None:
+    assert is_context_overflow(ProviderError("400", code="context_length_exceeded"))
+    assert is_context_overflow(
+        ProviderError("400", body={"error": {"code": "context_length_exceeded"}})
+    )
+    assert is_context_overflow(ProviderError("This model's maximum context length is 8192"))
+    assert not is_context_overflow(ProviderError("401 invalid api key", code="invalid_api_key"))
+    assert not is_context_overflow(ProviderError("Rate limit reached for tokens per minute"))
+
+
+def test_context_overflow_raises_a_dedicated_error() -> None:
+    client, _ = make_client([ProviderError("too long", code="context_length_exceeded")])
+    with pytest.raises(ContextWindowExceeded):
         client.complete([{"role": "user", "content": "hi"}])
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from .agent import Agent
 from .approval import ApprovalPolicy, Approver, DenyAll
 from .config import Settings
-from .context import ContextCompressor
+from .context import ContextManager
 from .llm.base import LLMClient, Message
 from .llm.factory import create_llm as create_llm_for
 from .pricing import PriceTable
@@ -54,10 +54,10 @@ def build_agent(
         memory_file=settings.memory_file,
         sandbox=sandbox,
     )
-    compressor = ContextCompressor(
+    context_manager = ContextManager(
         llm,
-        summarize_after_messages=settings.summarize_after_messages,
-        keep_recent_messages=settings.keep_recent_messages,
+        context_window=settings.context_window,
+        context_budget=settings.context_budget,
         max_summary_chars=settings.max_summary_chars,
     )
     return Agent(
@@ -68,7 +68,7 @@ def build_agent(
         messages=messages,
         max_steps=settings.max_agent_steps,
         max_tool_output=settings.max_tool_output,
-        compressor=compressor,
+        context_manager=context_manager,
         policy=ApprovalPolicy(settings.mode, approver or DenyAll()),
     )
 

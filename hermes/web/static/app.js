@@ -305,6 +305,13 @@
 
   // --- activity timeline -------------------------------------------------
 
+  function describeCompaction(e) {
+    const parts = [];
+    if (e.trimmed_results) parts.push("cleared " + e.trimmed_results + " old tool output" + (e.trimmed_results === 1 ? "" : "s"));
+    if (e.summarized_messages) parts.push("summarised " + e.summarized_messages + " older message" + (e.summarized_messages === 1 ? "" : "s"));
+    return parts.join(" and ") + " (~" + formatTokens(e.tokens_before) + " → ~" + formatTokens(e.tokens_after) + " tokens)";
+  }
+
   function timelineRow(key, icon, label, detail, time, kind) {
     const row = el("li", "timeline-row " + (kind || ""));
     row.append(
@@ -391,7 +398,10 @@
           e.decision === "deny" ? "failed" : "ok");
         break;
       case "context_compressed":
-        timelineRow(null, "≡", "Context compressed", e.summarized_messages + " messages summarised", e.time);
+        timelineRow(null, "≡", "Context shortened", describeCompaction(e), e.time);
+        break;
+      case "context_warning":
+        timelineRow(null, "!", "Context warning", e.message, e.time, "failed");
         break;
       case "turn_failed":
         timelineRow(null, "✗", "Turn failed", e.error, e.time, "failed");
@@ -433,7 +443,10 @@
         if (e.ok && MUTATING.has(e.name)) refreshFiles();
         break;
       case "context_compressed":
-        addNote("Older messages were summarised to stay within the context window.");
+        addNote("Context: " + describeCompaction(e) + ".");
+        break;
+      case "context_warning":
+        addNote(e.message, "warning");
         break;
       case "turn_finished":
         hideThinking();

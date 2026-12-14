@@ -81,7 +81,19 @@ class ToolCallFinished(Event):
 
 @dataclass(frozen=True)
 class ContextCompressed(Event):
-    summarized_messages: int
+    """The conversation was shortened to fit the context budget."""
+
+    summarized_messages: int  # messages replaced by a summary
+    trimmed_results: int  # old tool results replaced by a short note
+    tokens_before: int  # estimated request size before and after
+    tokens_after: int
+
+
+@dataclass(frozen=True)
+class ContextWarning(Event):
+    """Something went wrong while shortening the conversation; the turn goes on."""
+
+    message: str
 
 
 @dataclass(frozen=True)

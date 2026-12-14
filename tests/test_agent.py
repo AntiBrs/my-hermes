@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from hermes.agent import INTERRUPTED_RESULT, Agent
 from hermes.app import build_agent
 from hermes.config import Settings
 from hermes.events import Event
-from hermes.llm.base import LLMError, Message
+from hermes.llm.base import ContextWindowExceeded, LLMError, Message
 
 from .conftest import ScriptedLLM, assistant, tool_call
 
@@ -154,7 +155,8 @@ def test_cancel_stops_before_the_next_tool(settings: Settings) -> None:
 def test_context_is_compressed_at_turn_start(settings: Settings) -> None:
     history: list[Message] = []
     for i in range(12):
-        history += [{"role": "user", "content": f"q{i}"}, assistant(f"a{i}")]
+        history += [{"role": "user", "content": f"q{i} " * 50}, assistant(f"a{i} " * 50)]
+    settings = replace(settings, context_budget=600)
     agent, llm, events = make_agent(
         settings, [assistant("summary text"), assistant("fresh answer")]
     )
@@ -166,6 +168,69 @@ def test_context_is_compressed_at_turn_start(settings: Settings) -> None:
     final_request = llm.requests[1]["messages"]
     assert "summary text" in final_request[1]["content"]
     assert final_request[-1] == {"role": "user", "content": "new question"}
+
+
+def test_old_tool_output_is_trimmed_between_steps(settings: Settings, workspace: Path) -> None:
+    (workspace / "big.txt").write_text("x" * 6_000, encoding="utf-8")
+    settings = replace(settings, context_budget=2_500)
+    reads = [assistant("", tool_call(str(i), "read_file", path="big.txt")) for i in range(5)]
+    agent, llm, events = make_agent(settings, [*reads, assistant("done")])
+
+    assert agent.run("read it five times") == "done"
+
+    compactions = [e for e in events if e.type == "context_compressed"]
+    assert compactions and compactions[0].trimmed_results >= 1
+    assert not any(e.type == "turn_failed" for e in events)
+    last_request = llm.requests[-1]["messages"]
+    assert any("output removed to save context" in str(m.get("content")) for m in last_request)
+
+
+def test_overflow_is_recovered_by_trimming_and_retrying(
+    settings: Settings, workspace: Path
+) -> None:
+    (workspace / "big.txt").write_text("x" * 3_000, encoding="utf-8")
+    attempts: list[int] = []
+
+    def overflow_once(messages: list[Message]) -> Message:
+        attempts.append(len(messages))
+        if len(attempts) == 1:
+            raise ContextWindowExceeded("too long")
+        return assistant("answer")
+
+    reads = [assistant("", tool_call(str(i), "read_file", path="big.txt")) for i in range(3)]
+    agent, _, events = make_agent(settings, [*reads, overflow_once, overflow_once])
+
+    assert agent.run("go") == "answer"
+    assert len(attempts) == 2
+    assert [e.type for e in events].count("context_compressed") == 1
+
+
+def test_unrecoverable_overflow_gives_a_clear_error(settings: Settings) -> None:
+    def overflow(_: list[Message]) -> Message:
+        raise ContextWindowExceeded("too long")
+
+    agent, _, events = make_agent(settings, [overflow])
+
+    with pytest.raises(LLMError, match="no longer fits"):
+        agent.run("hi")
+    assert events[-1].type == "turn_failed"
+
+
+def test_a_failed_summary_does_not_fail_the_turn(settings: Settings) -> None:
+    def fail(_: list[Message]) -> Message:
+        raise LLMError("summary service down")
+
+    history: list[Message] = []
+    for i in range(12):
+        history += [{"role": "user", "content": f"q{i} " * 50}, assistant(f"a{i} " * 50)]
+    agent, _, events = make_agent(
+        replace(settings, context_budget=600), [fail, assistant("still here")]
+    )
+    agent.messages += history
+
+    assert agent.run("next") == "still here"
+    warnings = [e for e in events if e.type == "context_warning"]
+    assert warnings and "summary service down" in warnings[0].message
 
 
 def test_tool_arguments_reach_listeners(settings: Settings) -> None:

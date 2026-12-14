@@ -105,8 +105,8 @@ def test_model_command_switches_the_model(
     app.handle("/model bigger-model")
 
     assert app.agent.llm.model == "bigger-model"
-    assert app.agent.compressor is not None
-    assert app.agent.compressor.llm is app.agent.llm
+    assert app.agent.context_manager is not None
+    assert app.agent.context_manager.llm is app.agent.llm
     assert "Switched to fake · bigger-model" in output.getvalue()
 
 

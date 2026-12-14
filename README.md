@@ -20,6 +20,9 @@ web interface. Every change it wants to make is shown to you as a diff first.
   OpenAI-compatible server such as Ollama for fully local use.
 - **Observability.** Sessions are saved and can be resumed. Every model call and tool
   call is traced to JSONL, with token counts and estimated cost per session.
+- **Long sessions.** Requests are kept within a token budget. Old tool output is trimmed first,
+  and old turns are summarised only when that isn't enough. A request that still overflows is
+  recovered automatically.
 - **Tested.** 140+ tests, strict mypy, Ruff, and CI on Linux and Windows across Python
   3.10–3.13, plus a job that runs the real Docker sandbox.
 
@@ -133,6 +136,8 @@ All settings are optional environment variables, read from `.env`:
 | `HERMES_WORKSPACE` | `./workspace` | the only folder the assistant can touch |
 | `HERMES_DATA_DIR` | `./data` | memory, sessions, history, prices |
 | `HERMES_MAX_STEPS` | `20` | maximum model calls per turn |
+| `HERMES_CONTEXT_WINDOW` | looked up per model | the model's context window in tokens; set it for local servers |
+| `HERMES_CONTEXT_BUDGET` | 70% of the window, max 200k | request size at which old tool output is trimmed and old turns summarised |
 | `SANDBOX_IMAGE` | `my-hermes-sandbox:latest` | Docker image for `execute_shell` |
 | `SANDBOX_TIMEOUT_SECONDS` | `30` | timeout for each shell command |
 

@@ -24,6 +24,13 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
         raise ValueError(f"{name} must be an integer, got {raw!r}.") from error
 
 
+def _optional_int(env: Mapping[str, str], name: str) -> int | None:
+    value = _int(env, name, 0)
+    if value < 0:
+        raise ValueError(f"{name} must not be negative, got {value}.")
+    return value or None
+
+
 def _path(env: Mapping[str, str], name: str, default: Path) -> Path:
     raw = env.get(name)
     return Path(raw).expanduser().resolve() if raw else default.resolve()
@@ -54,8 +61,10 @@ class Settings:
     max_agent_steps: int = 20
     max_tool_output: int = 12_000
 
-    keep_recent_messages: int = 12
-    summarize_after_messages: int = 20
+    # Context management (see hermes/context.py). None means: look up the
+    # model's window, and use 70% of it, capped at 200k tokens, as the budget.
+    context_window: int | None = None
+    context_budget: int | None = None
     max_summary_chars: int = 12_000
 
     sandbox_image: str = "my-hermes-sandbox:latest"
@@ -118,6 +127,8 @@ class Settings:
             openai_base_url=env.get("OPENAI_BASE_URL", "").strip() or None,
             mode=Mode.parse(env.get("HERMES_MODE", "") or cls.mode.value),
             max_agent_steps=_int(env, "HERMES_MAX_STEPS", cls.max_agent_steps),
+            context_window=_optional_int(env, "HERMES_CONTEXT_WINDOW"),
+            context_budget=_optional_int(env, "HERMES_CONTEXT_BUDGET"),
             sandbox_image=env.get("SANDBOX_IMAGE", cls.sandbox_image),
             sandbox_timeout_seconds=_int(
                 env, "SANDBOX_TIMEOUT_SECONDS", cls.sandbox_timeout_seconds

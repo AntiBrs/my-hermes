@@ -13,12 +13,14 @@ from typing import Any
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.status import Status
 from rich.text import Text
 
 from ..events import (
     AssistantMessage,
     ContextCompressed,
+    ContextWarning,
     Event,
     LlmCallStarted,
     TextDelta,
@@ -28,8 +30,22 @@ from ..events import (
     TurnFinished,
     TurnStarted,
 )
+from ..pricing import format_tokens
 
 RESULT_PREVIEW_LINES = 6
+
+
+def describe_compaction(event: ContextCompressed) -> str:
+    """One line saying how the conversation was shortened."""
+    parts = []
+    if event.trimmed_results:
+        plural = "s" if event.trimmed_results != 1 else ""
+        parts.append(f"cleared {event.trimmed_results} old tool output{plural}")
+    if event.summarized_messages:
+        plural = "s" if event.summarized_messages != 1 else ""
+        parts.append(f"summarised {event.summarized_messages} older message{plural}")
+    sizes = f"~{format_tokens(event.tokens_before)} → ~{format_tokens(event.tokens_after)} tokens"
+    return f"Context: {' and '.join(parts)} ({sizes})."
 
 
 def _shorten(text: str, limit: int = 100) -> str:
@@ -104,10 +120,10 @@ class TerminalRenderer:
             self._print_result(event)
         elif isinstance(event, ContextCompressed):
             self.pause()
-            self.console.print(
-                f"[dim]Summarised {event.summarized_messages} older messages "
-                "to stay within the context window.[/]"
-            )
+            self.console.print(f"[dim]{describe_compaction(event)}[/]")
+        elif isinstance(event, ContextWarning):
+            self.pause()
+            self.console.print(f"[yellow]{escape(event.message)}[/]")
         elif isinstance(event, TurnFinished):
             self.pause()
             if event.answer and event.answer != self._last_shown:

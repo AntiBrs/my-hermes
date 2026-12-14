@@ -9,12 +9,13 @@ from collections.abc import Callable
 from typing import Any
 
 from .approval import ApprovalPolicy, ApprovalRequest, Mode, denial_message
-from .context import ContextCompressor
+from .context import ContextChange, ContextManager
 from .events import (
     ApprovalRequested,
     ApprovalResolved,
     AssistantMessage,
     ContextCompressed,
+    ContextWarning,
     Event,
     Listener,
     LlmCallFinished,
@@ -26,10 +27,19 @@ from .events import (
     TurnFinished,
     TurnStarted,
 )
-from .llm.base import LLMClient, Message, Usage
+from .llm.base import Completion, ContextWindowExceeded, LLMClient, LLMError, Message, Usage
 from .tools import ToolContext, ToolRegistry, ToolResult
 
 INTERRUPTED_RESULT = "Error: the tool call was interrupted before it finished."
+
+# How many times one model call is retried after shortening the conversation
+# because the provider said it did not fit.
+MAX_CONTEXT_RECOVERIES = 2
+CONTEXT_FULL_MESSAGE = (
+    "The conversation no longer fits in the model's context window, even after "
+    "removing old tool output and summarising. Start a new conversation "
+    "(/reset in the terminal, or a new session in the web interface)."
+)
 
 
 class TurnCancelled(Exception):
@@ -55,7 +65,7 @@ class Agent:
         messages: list[Message] | None = None,
         max_steps: int = 20,
         max_tool_output: int = 12_000,
-        compressor: ContextCompressor | None = None,
+        context_manager: ContextManager | None = None,
         policy: ApprovalPolicy | None = None,
     ) -> None:
         self.llm = llm
@@ -63,7 +73,7 @@ class Agent:
         self.tool_context = tool_context
         self.max_steps = max_steps
         self.max_tool_output = max_tool_output
-        self.compressor = compressor
+        self.context_manager = context_manager
         # Without a policy every tool runs unattended (``auto`` mode).
         self.policy = policy or ApprovalPolicy(Mode.AUTO)
         self.messages: list[Message] = messages or [{"role": "system", "content": system_prompt}]
@@ -91,8 +101,8 @@ class Agent:
     def set_llm(self, llm: LLMClient) -> None:
         """Switch the model for the rest of the conversation."""
         self.llm = llm
-        if self.compressor is not None:
-            self.compressor.llm = llm
+        if self.context_manager is not None:
+            self.context_manager.set_llm(llm)
 
     def reset(self) -> None:
         """Forget the conversation, keeping only the system prompt."""
@@ -108,7 +118,7 @@ class Agent:
         self.emit(TurnStarted(user_message))
 
         try:
-            self._compress_if_needed()
+            self._prepare_context()
             answer = self._loop()
         except TurnCancelled:
             answer = "Stopped by the user."
@@ -130,14 +140,10 @@ class Agent:
     def _loop(self) -> str:
         for step in range(1, self.max_steps + 1):
             self._check_cancelled()
-            self.emit(LlmCallStarted(step))
-            started = time.perf_counter()
-            completion = self.llm.complete(
-                self.messages,
-                self.available_tools().schemas(),
-                on_text=lambda text: self.emit(TextDelta(text)),
-            )
-            self._record_usage(step, completion.usage, started, completion.stop_reason)
+            tools = self.available_tools().schemas()
+            if step > 1:
+                self._fit_context(tools)
+            completion = self._complete(step, tools)
             message = completion.message
             self.messages.append(message)
 
@@ -157,6 +163,26 @@ class Agent:
             f"Stopped after {self.max_steps} steps without a final answer. "
             "Ask me to continue if the task is not finished."
         )
+
+    def _complete(self, step: int, tools: list[dict[str, Any]]) -> Completion:
+        """Call the model, shortening the conversation and retrying if it did not fit."""
+        recoveries = 0
+        while True:
+            self.emit(LlmCallStarted(step))
+            started = time.perf_counter()
+            try:
+                completion = self.llm.complete(
+                    self.messages, tools, on_text=lambda text: self.emit(TextDelta(text))
+                )
+            except ContextWindowExceeded as error:
+                if recoveries >= MAX_CONTEXT_RECOVERIES or not self._recover_context(tools):
+                    raise LLMError(CONTEXT_FULL_MESSAGE) from error
+                recoveries += 1
+                continue
+            self._record_usage(step, completion.usage, started, completion.stop_reason)
+            if self.context_manager is not None:
+                self.context_manager.observe(self.messages, tools, completion.usage)
+            return completion
 
     def _run_tool_call(self, call: dict[str, Any]) -> None:
         call_id = call["id"]
@@ -220,14 +246,44 @@ class Agent:
 
     # --- helpers -------------------------------------------------------
 
-    def _compress_if_needed(self) -> None:
-        if self.compressor is None:
-            return
+    # --- context ---------------------------------------------------------
+
+    def _prepare_context(self) -> None:
+        """At the start of a turn: trim and, if needed, summarise."""
+        if self.context_manager is not None:
+            started = time.perf_counter()
+            tools = self.available_tools().schemas()
+            self._apply_context(self.context_manager.prepare_turn(self.messages, tools), started)
+
+    def _fit_context(self, tools: list[dict[str, Any]]) -> None:
+        """Between the steps of a tool loop: trim if the history grew over budget."""
+        if self.context_manager is not None:
+            started = time.perf_counter()
+            self._apply_context(self.context_manager.fit(self.messages, tools), started)
+
+    def _recover_context(self, tools: list[dict[str, Any]]) -> bool:
+        """After the provider said the request was too long. True if anything changed."""
+        if self.context_manager is None:
+            return False
         started = time.perf_counter()
-        self.messages, summarized = self.compressor.compress(self.messages)
-        if summarized:
-            self._record_usage(0, self.compressor.last_usage, started, None, purpose="summary")
-            self.emit(ContextCompressed(summarized))
+        change = self.context_manager.recover(self.messages, tools)
+        self._apply_context(change, started)
+        return change.changed
+
+    def _apply_context(self, change: ContextChange, started: float) -> None:
+        self.messages = change.messages
+        if change.usage.input_tokens or change.usage.output_tokens:
+            self._record_usage(0, change.usage, started, None, purpose="summary")
+        if change.changed:
+            self.emit(
+                ContextCompressed(
+                    change.summarized, change.trimmed, change.tokens_before, change.tokens_after
+                )
+            )
+        if change.warning:
+            self.emit(ContextWarning(change.warning))
+
+    # --- bookkeeping -----------------------------------------------------
 
     def _record_usage(
         self,

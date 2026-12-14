@@ -48,6 +48,14 @@ class LLMError(Exception):
     """A provider error that the user should see as a readable message."""
 
 
+class ContextWindowExceeded(LLMError):
+    """The request did not fit in the model's context window.
+
+    Adapters raise this instead of a plain ``LLMError`` so the agent can
+    shorten the conversation and retry.
+    """
+
+
 class LLMClient(Protocol):
     """What the agent needs from a model provider."""
 

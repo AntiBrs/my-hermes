@@ -6,9 +6,11 @@ import json
 from types import SimpleNamespace as NS
 from typing import Any
 
+import anthropic
+import httpx
 import pytest
 
-from hermes.context import ContextCompressor
+from hermes.context import ContextManager, heuristic_tokens
 from hermes.llm.anthropic import (
     FALLBACK_BETA,
     AnthropicClient,
@@ -16,7 +18,7 @@ from hermes.llm.anthropic import (
     sanitize_blocks,
     to_anthropic,
 )
-from hermes.llm.base import LLMError, Usage
+from hermes.llm.base import ContextWindowExceeded, LLMError, Usage
 
 from .conftest import ScriptedLLM, assistant, tool_call
 
@@ -55,7 +57,7 @@ def test_conversation_is_translated() -> None:
         ]
     )
 
-    assert system == "be helpful\n\nsummary"
+    assert system == ["be helpful", "summary"]
     assert wire == [
         {"role": "user", "content": "read two files"},
         {
@@ -100,9 +102,15 @@ def test_compression_drops_replayable_blocks_from_kept_messages() -> None:
     messages: list[Any] = [{"role": "system", "content": "sys"}]
     for i in range(10):
         messages += [{"role": "user", "content": f"q{i}"}, dict(thinking_reply)]
-    compressor = ContextCompressor(ScriptedLLM([assistant("summary")]), 10, 4)
+    context = ContextManager(
+        ScriptedLLM([assistant("summary")]),
+        context_budget=heuristic_tokens(messages) // 2,
+        context_window=100_000,
+    )
 
-    compressed, _ = compressor.compress(messages)
+    compressed = context.prepare_turn(messages).messages
+
+    assert any(m.get("_meta", {}).get("kind") == "context_summary" for m in compressed)
 
     assert all("_provider_content" not in m for m in compressed)
     _, wire = to_anthropic(compressed)
@@ -155,7 +163,9 @@ def test_request_enables_fallback_caching_effort_and_eager_streaming() -> None:
         [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}], TOOLS
     )
 
-    assert request["system"] == "s"
+    assert request["system"] == [
+        {"type": "text", "text": "s", "cache_control": {"type": "ephemeral"}}
+    ]
     assert request["betas"] == [FALLBACK_BETA]
     assert request["fallbacks"] == "default"
     assert request["cache_control"] == {"type": "ephemeral"}
@@ -164,6 +174,21 @@ def test_request_enables_fallback_caching_effort_and_eager_streaming() -> None:
     assert request["tools"][0]["eager_input_streaming"] is True
     assert "thinking" not in request
     assert "temperature" not in request
+
+
+def test_a_summary_does_not_move_the_system_prompt_cache_breakpoint() -> None:
+    request = AnthropicClient(None, "claude-opus-5-5").build_request(
+        [
+            {"role": "system", "content": "fixed prompt"},
+            {"role": "system", "content": "summary", "_meta": {"kind": "context_summary"}},
+            {"role": "user", "content": "hi"},
+        ],
+        None,
+    )
+    assert request["system"] == [
+        {"type": "text", "text": "fixed prompt", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "summary"},
+    ]
 
 
 def test_models_without_server_fallback_do_not_send_it() -> None:
@@ -203,11 +228,22 @@ class FakeStream:
         return self.final
 
 
-def fake_sdk(streams: list[FakeStream]) -> Any:
+def fake_sdk(streams: list[FakeStream], counted_tokens: int | None = None) -> Any:
     def stream(**request: Any) -> FakeStream:
         return streams.pop(0)
 
-    return NS(beta=NS(messages=NS(stream=stream)))
+    def count_tokens(**request: Any) -> NS:
+        if counted_tokens is None:
+            raise AssertionError("count_tokens was not expected")
+        assert set(request) <= {"model", "messages", "system", "tools"}
+        return NS(input_tokens=counted_tokens)
+
+    return NS(beta=NS(messages=NS(stream=stream, count_tokens=count_tokens)))
+
+
+def bad_request() -> anthropic.BadRequestError:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com"))
+    return anthropic.BadRequestError("invalid request", response=response, body=None)
 
 
 def final_message(blocks: list[dict[str, Any]], stop_reason: str = "end_turn") -> NS:
@@ -247,6 +283,38 @@ def test_unparseable_tool_input_reissues_the_turn() -> None:
         [{"role": "user", "content": "x"}]
     )
     assert completion.message["content"] == "ok"
+
+
+def test_reply_that_runs_out_of_window_asks_for_a_shorter_history() -> None:
+    sdk = fake_sdk(
+        [
+            FakeStream(
+                [],
+                final_message([{"type": "text", "text": "par"}], "model_context_window_exceeded"),
+            )
+        ]
+    )
+    with pytest.raises(ContextWindowExceeded):
+        AnthropicClient(sdk, "claude-opus-5-5").complete([{"role": "user", "content": "x"}])
+
+
+def test_a_rejected_request_is_classified_with_the_token_counter() -> None:
+    too_long = fake_sdk([FakeStream([bad_request()], None)], counted_tokens=1_200_000)
+    with pytest.raises(ContextWindowExceeded):
+        AnthropicClient(too_long, "claude-opus-5-5").complete([{"role": "user", "content": "x"}])
+
+    other = fake_sdk([FakeStream([bad_request()], None)], counted_tokens=50)
+    with pytest.raises(LLMError) as error:
+        AnthropicClient(other, "claude-opus-5-5").complete([{"role": "user", "content": "x"}])
+    assert not isinstance(error.value, ContextWindowExceeded)
+
+
+def test_very_large_requests_are_counted_before_sending() -> None:
+    client = AnthropicClient(
+        fake_sdk([], counted_tokens=5_000), "claude-opus-5-5", context_window=4_000
+    )
+    with pytest.raises(ContextWindowExceeded):
+        client.complete([{"role": "user", "content": "x" * 20_000}])
 
 
 def test_repeated_unparseable_input_gives_up() -> None:

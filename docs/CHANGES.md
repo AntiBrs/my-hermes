@@ -15,13 +15,14 @@ diff.
 | 5 | Approvals and diff previews | `261c7ac` | 15 | +623 / −9 |
 | 7 | Sessions, tracing, cost | `3f8b2aa` | 11 | +651 / −10 |
 | 11 | Web interface | `dc0914b` | 10 | +2201 / −0 |
+| 7b | Token-based context management | see below | 21 | +1162 / −203 |
 
 The commits are in the order they were made. The restructure (3) came before the tests (2) so
 that the tests were written once, against the final layout. Providers (6) came before the
 terminal UI (4) because the UI needed streaming.
 
 The proof of concept was about 1,100 lines of Python in 6 flat files, with no tests. The branch
-ends with about 6,000 lines of Python (package and tests), 1,300 lines of web frontend, and 143
+ends with about 6,000 lines of Python (package and tests), 1,300 lines of web frontend, and 162
 passing tests.
 
 ---
@@ -230,6 +231,46 @@ The tests cover token and host checks, the CSP header, a full turn through the A
 concurrent turn, approve and deny-with-feedback round trips, a stale approval returning `404`,
 cancel releasing a pending approval, mode changes, resuming by prefix after a restart, the file
 endpoints (including collapsed `node_modules` and binary detection), and the SSE stream itself.
+
+---
+
+## 7b. Token-based context management (follow-up to idea 7)
+
+**Why:** a review of the original context handling found it correct but basic:
+
+1. It triggered on the **number of messages** (20) instead of their size. In a normal session it
+   summarised every one or two turns. That paid for an extra model call each time and lost detail
+   with every summary of a summary. Yet it never checked the actual request size, so it gave no
+   protection against oversized requests.
+2. It only ran at the start of a turn, so **one long turn could overflow** the window, and nothing
+   caught the provider's "too long" error.
+3. If the summary request failed, the turn failed. The next turn tried again, so **the session
+   could get stuck**.
+4. The text sent to the summariser **had no size limit**: old tool output went in verbatim.
+5. The summary was cut at a fixed character count, often mid-sentence.
+6. On Claude, a new summary changed the top-level system prompt, which **invalidated the whole
+   prompt cache**, including the tool definitions.
+7. There was **no cheap first step**: old file contents stayed in the history verbatim until they
+   were summarised.
+
+| File | Change |
+| --- | --- |
+| `hermes/llm/limits.py` (new) | Context windows of known models (Claude, Groq's gpt-oss and Llama), a 32k default for unknown models, and the default budget: 70% of the window, capped at 200,000 tokens. The cap keeps requests on 1M-token models affordable and is still above the point where summarising is generally considered too early (about 150k). |
+| `hermes/context.py` (rewritten) | `ContextManager` replaces `ContextCompressor`. **Token estimate** from character counts, calibrated after every call against the provider's reported token count. **Stage 1, trimming:** the oldest large tool results become a one-line note ("Run the tool again if you need it"); the 3 newest are protected, and it trims down to 75% of the budget so it happens in occasional batches. **Stage 2, summarising:** only when trimming isn't enough, keeps the newest ~30% of the budget word for word, cuts on a user message, reads long histories in **chunks** with tool output and arguments clipped to 1,500 characters, asks for a target length, and shortens at a line boundary if needed. **Failures** become a warning instead of an error. `fit()` runs between tool-loop steps (trim; summarise only near the hard limit), and `recover()` runs after an overflow error. After any edit, Claude thinking blocks are dropped from later messages only, which is the edit that keeps the earlier blocks valid. |
+| `hermes/llm/base.py` | `ContextWindowExceeded`, a subclass of `LLMError` that adapters raise when a request doesn't fit. |
+| `hermes/llm/chat_completions.py` | `is_context_overflow()` recognises the `context_length_exceeded` code from OpenAI and Groq, and common wordings from other compatible servers. |
+| `hermes/llm/anthropic.py` | System messages become separate blocks with a **cache breakpoint on the fixed system prompt**, so a new summary leaves the tools and prompt cached. Overflow detection follows Anthropic's guidance: it asks the **token-counting endpoint** (before sending very large requests, and after a 400 error) instead of parsing error text, and treats the `model_context_window_exceeded` stop reason as an overflow. |
+| `hermes/agent.py` | Prepares the context at the start of each turn, fits it between steps, and on `ContextWindowExceeded` shortens the history and retries (at most twice) before failing with a clear message. Summary token usage is recorded as before. |
+| `hermes/events.py` | `ContextCompressed` now reports trimmed results, summarised messages and the estimated size before and after. New `ContextWarning` event. |
+| `hermes/config.py`, `hermes/app.py`, `.env.example` | `HERMES_CONTEXT_WINDOW` and `HERMES_CONTEXT_BUDGET` replace the message-count settings. |
+| `hermes/ui/render.py`, `hermes/ui/repl.py`, `hermes/web/static/app.js` | Both interfaces show what was shortened ("cleared 3 old tool outputs (~95k → ~60k tokens)") and any warning. The terminal toolbar shows context use (`context 45k/200k`). |
+| `tests/test_context.py` (rewritten), `test_agent.py`, `test_llm_*.py` | Tests for window lookup, calibration, trimming order and protection, thinking-block handling, summarising, chunking and clipping, summary failure, mid-turn trimming, overflow recovery and the clear final error, and both adapters' overflow detection. |
+
+**Measured effect:** I simulated a 60-turn session on Groq's gpt-oss-120b (131k window), reading
+a 12,000-character file twice per turn. It made 180 model calls, trimmed in 12 batches, and wrote
+**no summaries**. The largest request was 91,470 tokens, under the 91,750 budget. The old
+message-count trigger would have summarised about 30 times. Summary quality itself is still
+untested against a real model; that belongs to the evaluation benchmark (idea 10).
 
 ---
 

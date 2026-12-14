@@ -114,10 +114,42 @@ Things to note:
 - **Interrupted history is repaired.** If a turn was stopped between a tool call and its result
   (Ctrl+C, a crash, a cancelled web turn), `_repair_history` adds a placeholder result. Without it,
   every later request would be rejected by the provider.
-- **Context is compressed only at the start of a turn**, never in the middle of a tool loop.
-  Once the conversation is longer than `summarize_after_messages`, older messages are summarised
-  into one system message. The cut always lands on a user message, so a tool call is never
-  separated from its result.
+- **The context is kept within a token budget.** See [Context management](#context-management).
+
+## Context management
+
+[hermes/context.py](../hermes/context.py) keeps every request within a **token budget**: by
+default 70% of the model's context window, capped at 200,000 tokens
+([hermes/llm/limits.py](../hermes/llm/limits.py)). The size of the next request is estimated from
+its character count. After every model call, the estimate is calibrated against the token count
+the provider reported, so it adapts to each model's tokenizer.
+
+When a request would be over budget, the conversation is shortened in two stages:
+
+| Stage | What it does | When it runs |
+| --- | --- | --- |
+| 1. Trim | Replaces the oldest large tool results with a one-line note, keeping the 3 newest, until the request is down to 75% of the budget | At the start of a turn and between the steps of a tool loop |
+| 2. Summarise | Replaces the oldest whole turns with a model-written summary, keeping the newest ~30% of the budget word for word | At the start of a turn; mid-turn only when the request would not fit in the window |
+
+Trimming comes first because tool output is usually most of the history, and trimming costs no
+model call. Trimming down to 75% means it happens in occasional batches rather than on every
+request. Each edit resets the provider's prompt cache from that point on.
+
+If the provider still rejects a request as too long (`ContextWindowExceeded`), the agent raises
+its estimate, trims every result except the newest, or summarises everything before the current
+turn, and retries, at most twice. Failures never block the conversation. If a summary request
+fails, the turn goes on with trimming only, and a `ContextWarning` event is shown.
+
+Details that keep this correct:
+
+- **Summaries never split a tool call from its result.** The cut always lands on a user message.
+- **The summariser's input is bounded.** Tool output and arguments are clipped to 1,500
+  characters, and long histories are read in chunks that are folded into one summary.
+- **Claude's thinking blocks stay valid.** Editing a message invalidates the thinking blocks after
+  it, so those, and only those, are dropped. The Anthropic adapter puts a cache breakpoint on the
+  fixed system prompt, so a new summary doesn't invalidate the cached tools and prompt. It detects
+  overflow with the token-counting endpoint and the `model_context_window_exceeded` stop reason
+  instead of parsing error messages.
 
 ## Events
 

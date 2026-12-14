@@ -115,6 +115,12 @@ class ChatApp:
         line = f"{llm.provider} · {llm.model} · {mode} mode"
         if self.recorder and self.recorder.meta.total_tokens:
             line += f" · {usage_summary(self.recorder)}"
+        context = self.agent.context_manager
+        if context is not None and context.last_input_tokens:
+            line += (
+                f" · context {format_tokens(context.last_input_tokens)}"
+                f"/{format_tokens(context.budget)}"
+            )
         return line
 
     def print_banner(self) -> None:

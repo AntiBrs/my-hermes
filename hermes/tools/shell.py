@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .context import ToolContext
+from .context import ToolContext, ToolError
 from .registry import tool
 
 
@@ -16,4 +16,9 @@ def execute_shell(ctx: ToolContext, command: str) -> str:
     Args:
         command: Shell command to run, for example "python main.py".
     """
-    return ctx.sandbox.run(command).to_tool_output()
+    result = ctx.sandbox.run(command)
+    output = result.to_tool_output()
+    if result.error or result.timed_out or result.exit_code != 0:
+        # Reported as a failed tool call, so the UI and the model both see it.
+        raise ToolError(output.removeprefix("Error: "))
+    return output

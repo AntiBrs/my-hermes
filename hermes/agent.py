@@ -80,6 +80,12 @@ class Agent:
         """Ask a running turn to stop at the next safe point."""
         self._cancel.set()
 
+    def set_llm(self, llm: LLMClient) -> None:
+        """Switch the model for the rest of the conversation."""
+        self.llm = llm
+        if self.compressor is not None:
+            self.compressor.llm = llm
+
     def reset(self) -> None:
         """Forget the conversation, keeping only the system prompt."""
         self.messages = self.messages[:1]

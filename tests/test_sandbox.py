@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hermes.sandbox import Sandbox, SandboxResult
+from hermes.tools import ToolContext, build_default_registry
 
 
 def flag_value(command: list[str], flag: str) -> str:
@@ -120,3 +121,24 @@ def test_real_container_is_isolated(tmp_path: Path) -> None:
         "python -c \"import socket; socket.create_connection(('1.1.1.1', 53), 3)\""
     )
     assert network.exit_code != 0
+
+
+@pytest.mark.parametrize(
+    ("result", "ok", "content"),
+    [
+        (SandboxResult(0, "hi"), True, "hi"),
+        (SandboxResult(1, "boom"), False, "Error: Command exited with code 1.\nboom"),
+        (SandboxResult(None, "", timed_out=True), False, "Error: command exceeded the time limit."),
+        (
+            SandboxResult(None, "", error="Docker is not running."),
+            False,
+            "Error: Docker is not running.",
+        ),
+    ],
+)
+def test_shell_tool_reports_failures_as_failed_calls(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch, result: SandboxResult, ok: bool, content: str
+) -> None:
+    monkeypatch.setattr(Sandbox, "run", lambda self, command: result)
+    outcome = build_default_registry().execute("execute_shell", {"command": "x"}, ctx)
+    assert (outcome.ok, outcome.content) == (ok, content)

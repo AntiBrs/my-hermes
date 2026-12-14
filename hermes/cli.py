@@ -1,75 +1,97 @@
-"""Command-line entry point."""
+"""Command-line entry point: `hermes [chat]`."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
+from rich.console import Console
+
 from . import __version__
 from .app import build_agent
 from .config import Settings
-from .events import Event, ToolCallFinished, ToolCallStarted
 from .llm.base import LLMError
 from .llm.factory import PROVIDERS
 
-EXIT_COMMANDS = {"exit", "quit", "/exit"}
 
-
-def _print_event(event: Event) -> None:
-    if isinstance(event, ToolCallStarted):
-        print(f"\n[TOOL] {event.name} {event.arguments}")
-    elif isinstance(event, ToolCallFinished):
-        status = "ok" if event.ok else "failed"
-        print(f"[RESULT: {status}, {event.duration_ms} ms]\n{event.result[:1000]}")
-
-
-def chat(settings: Settings) -> int:
-    try:
-        agent = build_agent(settings)
-    except LLMError as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 1
-    agent.subscribe(_print_event)
-
-    print(f"Hermes {__version__} - type 'exit' to quit.")
-    while True:
-        try:
-            user_input = input("\nYou > ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
-        if not user_input:
-            continue
-        if user_input.lower() in EXIT_COMMANDS:
-            return 0
-        try:
-            print(f"\nHermes > {agent.run(user_input)}")
-        except KeyboardInterrupt:
-            print("\n[Interrupted]")
-        except LLMError as error:
-            print(f"\n[ERROR] {error}")
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="hermes", description="A sandboxed AI coding assistant.")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+def _add_common_options(parser: argparse.ArgumentParser, *, subcommand: bool = False) -> None:
+    # On subcommands the defaults are suppressed: otherwise `hermes --model x chat`
+    # would have its --model value overwritten by the subcommand's default None.
+    default = argparse.SUPPRESS if subcommand else None
     parser.add_argument(
-        "--provider", choices=PROVIDERS, help="Model provider (overrides HERMES_PROVIDER)."
+        "--provider",
+        choices=PROVIDERS,
+        default=default,
+        help="model provider (overrides HERMES_PROVIDER)",
     )
-    parser.add_argument("--model", help="Model name (overrides HERMES_MODEL).")
-    args = parser.parse_args(argv)
+    parser.add_argument("--model", default=default, help="model name (overrides HERMES_MODEL)")
+    parser.add_argument(
+        "--workspace", default=default, help="workspace folder (overrides HERMES_WORKSPACE)"
+    )
 
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hermes",
+        description="A sandboxed AI coding assistant for the terminal.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    _add_common_options(parser)
+    subcommands = parser.add_subparsers(dest="command", metavar="command")
+
+    chat = subcommands.add_parser("chat", help="start an interactive session (default)")
+    _add_common_options(chat, subcommand=True)
+    return parser
+
+
+def settings_from_args(args: argparse.Namespace) -> Settings:
     overrides = {}
     if args.provider:
         overrides["HERMES_PROVIDER"] = args.provider
     if args.model:
         overrides["HERMES_MODEL"] = args.model
+    if args.workspace:
+        overrides["HERMES_WORKSPACE"] = args.workspace
+    return Settings.from_env(overrides=overrides)
+
+
+def run_chat(settings: Settings, console: Console) -> int:
+    from .ui.repl import ChatApp
+
+    agent = build_agent(settings)
+    return ChatApp(settings, agent, console=console).run()
+
+
+def configure_output_encoding() -> None:
+    """Make sure printing symbols such as ● or ✓ can never crash the program.
+
+    On Windows, redirected output falls back to a legacy code page (cp1252)
+    that has no such characters. Redirected streams are switched to UTF-8;
+    for any other stream, unprintable characters are replaced, not raised.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None or (stream.encoding or "").lower().replace("-", "") == "utf8":
+            continue
+        if stream.isatty():
+            reconfigure(errors="replace")
+        else:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_output_encoding()
+    args = build_parser().parse_args(argv)
+    console = Console()
     try:
-        settings = Settings.from_env(overrides=overrides)
+        settings = settings_from_args(args)
+        return run_chat(settings, console)
     except ValueError as error:
-        print(f"Configuration error: {error}", file=sys.stderr)
+        console.print(f"[red]Configuration error:[/] {error}")
         return 2
-    return chat(settings)
+    except LLMError as error:
+        console.print(f"[red]Error:[/] {error}")
+        return 1
 
 
 if __name__ == "__main__":

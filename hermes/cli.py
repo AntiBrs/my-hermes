@@ -10,6 +10,7 @@ from .app import build_agent
 from .config import Settings
 from .events import Event, ToolCallFinished, ToolCallStarted
 from .llm.base import LLMError
+from .llm.factory import PROVIDERS
 
 EXIT_COMMANDS = {"exit", "quit", "/exit"}
 
@@ -52,14 +53,22 @@ def chat(settings: Settings) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="hermes", description="A sandboxed AI coding assistant.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--provider", choices=PROVIDERS, help="Model provider (overrides HERMES_PROVIDER)."
+    )
     parser.add_argument("--model", help="Model name (overrides HERMES_MODEL).")
     args = parser.parse_args(argv)
 
-    settings = Settings.from_env()
+    overrides = {}
+    if args.provider:
+        overrides["HERMES_PROVIDER"] = args.provider
     if args.model:
-        from dataclasses import replace
-
-        settings = replace(settings, model=args.model)
+        overrides["HERMES_MODEL"] = args.model
+    try:
+        settings = Settings.from_env(overrides=overrides)
+    except ValueError as error:
+        print(f"Configuration error: {error}", file=sys.stderr)
+        return 2
     return chat(settings)
 
 

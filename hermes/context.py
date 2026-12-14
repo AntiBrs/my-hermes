@@ -117,7 +117,8 @@ class ContextCompressor:
         old_messages = messages[start:cut]
         summary = self._summarize(old_messages, previous)
 
-        return [messages[0], summary_message(summary), *messages[cut:]], len(old_messages)
+        kept = [_without_provider_content(m) for m in messages[cut:]]
+        return [messages[0], summary_message(summary), *kept], len(old_messages)
 
     def _summarize(self, old_messages: list[Message], previous: str) -> str:
         prompt = _SUMMARIZER_PROMPT.format(
@@ -131,6 +132,16 @@ class ContextCompressor:
         )
         text = str(completion.message.get("content") or "").strip()
         return text[: self.max_summary_chars]
+
+
+def _without_provider_content(message: Message) -> Message:
+    """Drop replayable provider data (such as Claude's thinking blocks).
+
+    Those blocks are bound to the exact conversation that preceded them.
+    After older turns are replaced by a summary that prefix no longer
+    exists, so the kept messages are re-sent in the plain internal format.
+    """
+    return {key: value for key, value in message.items() if key != "_provider_content"}
 
 
 def summary_message(summary: str) -> dict[str, Any]:

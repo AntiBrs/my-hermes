@@ -40,8 +40,11 @@ class Settings:
     data_dir: Path
     skills_dir: Path
 
+    provider: str = "groq"
     model: str = "openai/gpt-oss-120b"
     reasoning_effort: str | None = "medium"
+    # For the "openai" provider: any OpenAI-compatible server, e.g. Ollama.
+    openai_base_url: str | None = None
 
     max_agent_steps: int = 20
     max_tool_output: int = 12_000
@@ -62,20 +65,44 @@ class Settings:
         cls,
         env: Mapping[str, str] | None = None,
         root: Path = PROJECT_ROOT,
+        overrides: Mapping[str, str] | None = None,
     ) -> Settings:
-        """Build settings from the environment (loading .env when env is None)."""
+        """Build settings from the environment (loading .env when env is None).
+
+        ``overrides`` take precedence, which is how command-line flags win
+        over environment variables.
+        """
         if env is None:
             load_dotenv(root / ".env")
             env = os.environ
+        env = {**env, **(overrides or {})}
 
-        effort = env.get("HERMES_REASONING_EFFORT", "medium").strip()
+        from .llm.factory import DEFAULT_MODELS, PROVIDERS
+
+        provider = env.get("HERMES_PROVIDER", "").strip().lower() or cls.provider
+        if provider not in PROVIDERS:
+            raise ValueError(
+                f"HERMES_PROVIDER must be one of {', '.join(PROVIDERS)}, got {provider!r}."
+            )
+
+        model = env.get("HERMES_MODEL", "").strip() or DEFAULT_MODELS[provider]
+        if not model:
+            raise ValueError(f"HERMES_MODEL must be set when HERMES_PROVIDER is {provider!r}.")
+
+        # Reasoning effort is understood by Groq's reasoning models and by
+        # Claude. Many OpenAI-compatible models reject it, so it is off by
+        # default for that provider.
+        default_effort = "" if provider == "openai" else "medium"
+        effort = env.get("HERMES_REASONING_EFFORT", default_effort).strip()
 
         return cls(
             workspace_dir=_path(env, "HERMES_WORKSPACE", root / "workspace"),
             data_dir=_path(env, "HERMES_DATA_DIR", root / "data"),
             skills_dir=_path(env, "HERMES_SKILLS_DIR", root / "skills"),
-            model=env.get("HERMES_MODEL", "").strip() or cls.model,
+            provider=provider,
+            model=model,
             reasoning_effort=effort or None,
+            openai_base_url=env.get("OPENAI_BASE_URL", "").strip() or None,
             max_agent_steps=_int(env, "HERMES_MAX_STEPS", cls.max_agent_steps),
             sandbox_image=env.get("SANDBOX_IMAGE", cls.sandbox_image),
             sandbox_timeout_seconds=_int(

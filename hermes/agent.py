@@ -161,9 +161,15 @@ class Agent:
         self, call_id: str, name: str, result: ToolResult, started: float
     ) -> None:
         content = self._limit(result.content)
-        self.messages.append(
-            {"role": "tool", "tool_call_id": call_id, "name": name, "content": content}
-        )
+        message: Message = {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": name,
+            "content": content,
+        }
+        if not result.ok:
+            message["_error"] = True  # lets adapters flag the result as an error
+        self.messages.append(message)
         duration_ms = int((time.perf_counter() - started) * 1000)
         self.emit(ToolCallFinished(call_id, name, result.ok, content, duration_ms))
 

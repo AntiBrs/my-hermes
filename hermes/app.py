@@ -6,21 +6,22 @@ every other module free of global state and easy to test in isolation.
 
 from __future__ import annotations
 
-import os
-
 from .agent import Agent
 from .config import Settings
 from .context import ContextCompressor
 from .llm.base import LLMClient, Message
-from .llm.chat_completions import create_groq_client
+from .llm.factory import create_llm as create_llm_for
 from .prompts import build_system_prompt
 from .sandbox import Sandbox
 from .tools import ToolContext, build_default_registry
 
 
 def create_llm(settings: Settings) -> LLMClient:
-    return create_groq_client(
-        os.environ.get("GROQ_API_KEY"), settings.model, settings.reasoning_effort
+    return create_llm_for(
+        settings.provider,
+        settings.model,
+        reasoning_effort=settings.reasoning_effort,
+        base_url=settings.openai_base_url,
     )
 
 

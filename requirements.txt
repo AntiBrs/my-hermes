@@ -1,3 +1,2 @@
 groq
 python-dotenv
-flask

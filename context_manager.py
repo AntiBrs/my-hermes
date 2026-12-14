@@ -1,15 +1,8 @@
-from pathlib import Path
-
 from config import (
-    WORKSPACE_DIR,
+    SUMMARY_FILE,
     KEEP_RECENT_MESSAGES,
     SUMMARIZE_AFTER_MESSAGES,
     MAX_SUMMARY_CHARS,
-)
-
-
-SUMMARY_FILE = (
-    WORKSPACE_DIR / "CONTEXT_SUMMARY.md"
 )
 
 

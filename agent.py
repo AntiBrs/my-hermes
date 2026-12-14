@@ -3,13 +3,13 @@ import json
 from groq import BadRequestError, Groq
 
 from config import (
-    GROQ_API_KEY,
     MODEL,
     MAX_AGENT_STEPS,
     MAX_TOOL_OUTPUT,
+    require_groq_api_key,
 )
 
-from prompts import SYSTEM_PROMPT
+from prompts import build_system_prompt
 
 from tools import (
     TOOL_SCHEMAS,
@@ -22,14 +22,14 @@ from context_manager import (
 )
 
 client = Groq(
-    api_key=GROQ_API_KEY
+    api_key=require_groq_api_key()
 )
 
 
 messages = [
     {
         "role": "system",
-        "content": SYSTEM_PROMPT
+        "content": build_system_prompt()
     }
 ]
 

@@ -41,7 +41,8 @@ GUIDELINES:
 
 PERSISTENT MEMORY:
 
-You have a persistent memory file named MEMORY.md.
+You have a persistent memory, available only through the read_memory and
+write_memory tools. It is not a file in the workspace.
 
 Read it when:
 - the user refers to an earlier project;
@@ -87,4 +88,10 @@ def load_skills() -> str:
 
     return "\n".join(result)
 
-SKILLS = load_skills()
+def build_system_prompt() -> str:
+    """Return the system prompt with the installed skills filled in.
+
+    str.replace is used instead of str.format so that braces inside skill
+    files cannot break prompt construction.
+    """
+    return SYSTEM_PROMPT.replace("{SKILLS}", load_skills())

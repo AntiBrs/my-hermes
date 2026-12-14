@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from config import WORKSPACE_DIR
+from config import MEMORY_FILE, WORKSPACE_DIR
 from sandbox import run_in_sandbox
 
 def execute_tool(
@@ -23,6 +23,12 @@ def execute_tool(
     if tool_name == "execute_shell":
         return run_in_sandbox(**arguments)
 
+    if tool_name == "read_memory":
+        return read_memory(**arguments)
+
+    if tool_name == "write_memory":
+        return write_memory(**arguments)
+
     return f"Unknown tool: {tool_name}"
 
 
@@ -36,7 +42,7 @@ def safe_path(relative_path: str) -> Path:
 
     return path
 
-#-----------------------------------------------------------------------------
+# --- Listing ---------------------------------------------------------------
 
 def list_files(path: str = ".") -> str:
     try:
@@ -66,7 +72,7 @@ def list_files(path: str = ".") -> str:
     except Exception as e:
         return f"Error: {e}"
 
-#-----------------------------------------------------Olvas------------------------
+# --- Reading ---------------------------------------------------------------
 
 
 def read_file(path: str) -> str:
@@ -86,7 +92,7 @@ def read_file(path: str) -> str:
     except Exception as e:
         return f"Error: {e}"
 
-#-----------------------------------------------------Ir------------------------
+# --- Writing ---------------------------------------------------------------
 
 def write_file(path: str, content: str) -> str:
     try:
@@ -107,7 +113,7 @@ def write_file(path: str, content: str) -> str:
     except Exception as e:
         return f"Error: {e}"
 
-#-----------------------------------------------------Modosit------------------------
+# --- Editing ---------------------------------------------------------------
 
 def edit_file(
     path: str,
@@ -157,19 +163,17 @@ def edit_file(
 
 
 def read_memory() -> str:
-    return read_file(
-        "MEMORY.md"
-    )
+    """Read persistent memory, stored outside the sandbox-visible workspace."""
+    if not MEMORY_FILE.exists():
+        return "Memory is empty."
+
+    return MEMORY_FILE.read_text(encoding="utf-8")
 
 
-def write_memory(
-    content: str
-) -> str:
-
-    return write_file(
-        "MEMORY.md",
-        content
-    )
+def write_memory(content: str) -> str:
+    """Replace persistent memory with the given content."""
+    MEMORY_FILE.write_text(content, encoding="utf-8")
+    return "Memory updated."
 
 TOOL_SCHEMAS = [
     {

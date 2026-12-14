@@ -8,7 +8,7 @@ import sys
 from rich.console import Console
 
 from . import __version__
-from .app import build_agent
+from .app import open_session
 from .approval import Mode
 from .config import Settings
 from .llm.base import LLMError
@@ -48,6 +48,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     chat = subcommands.add_parser("chat", help="start an interactive session (default)")
     _add_common_options(chat, subcommand=True)
+    chat.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        metavar="ID",
+        help="continue a saved session (the most recent one if no ID is given)",
+    )
+
+    sessions = subcommands.add_parser("sessions", help="list or delete saved sessions")
+    _add_common_options(sessions, subcommand=True)
+    sessions.add_argument("--delete", metavar="ID", help="delete a saved session")
     return parser
 
 
@@ -64,11 +75,32 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
     return Settings.from_env(overrides=overrides)
 
 
-def run_chat(settings: Settings, console: Console) -> int:
+def run_chat(settings: Settings, console: Console, resume: str | None = None) -> int:
     from .ui.repl import ChatApp
 
-    agent = build_agent(settings)
-    return ChatApp(settings, agent, console=console).run()
+    try:
+        session = open_session(settings, resume=resume)
+    except KeyError as error:
+        console.print(f"[red]{error.args[0]}[/]")
+        return 1
+    return ChatApp(settings, session.agent, console=console, recorder=session.recorder).run()
+
+
+def run_sessions(settings: Settings, console: Console, delete: str | None) -> int:
+    from .sessions import SessionStore
+    from .ui.repl import print_sessions
+
+    store = SessionStore(settings.sessions_dir)
+    if delete:
+        try:
+            store.delete(delete)
+        except KeyError as error:
+            console.print(f"[red]{error.args[0]}[/]")
+            return 1
+        console.print(f"Deleted session {delete}.")
+        return 0
+    print_sessions(console, store)
+    return 0
 
 
 def configure_output_encoding() -> None:
@@ -94,7 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     console = Console()
     try:
         settings = settings_from_args(args)
-        return run_chat(settings, console)
+        if args.command == "sessions":
+            return run_sessions(settings, console, args.delete)
+        return run_chat(settings, console, getattr(args, "resume", None))
     except ValueError as error:
         console.print(f"[red]Configuration error:[/] {error}")
         return 2

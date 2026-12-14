@@ -34,6 +34,7 @@ def test_plain_answer(settings: Settings) -> None:
         "turn_started",
         "llm_call_started",
         "text_delta",
+        "llm_call_finished",
         "assistant_message",
         "turn_finished",
     ]

@@ -65,6 +65,14 @@ class Settings:
     def memory_file(self) -> Path:
         return self.data_dir / "MEMORY.md"
 
+    @property
+    def sessions_dir(self) -> Path:
+        return self.data_dir / "sessions"
+
+    @property
+    def prices_file(self) -> Path:
+        return self.data_dir / "prices.json"
+
     @classmethod
     def from_env(
         cls,

@@ -18,6 +18,8 @@ from ..approval import Mode
 from ..config import Settings
 from ..llm.base import LLMError
 from ..llm.factory import create_llm
+from ..pricing import format_cost, format_tokens
+from ..sessions import SessionRecorder, SessionStore
 from .approve import TerminalApprover
 from .render import TerminalRenderer
 
@@ -46,9 +48,11 @@ class ChatApp:
         *,
         console: Console | None = None,
         read_input: ReadInput | None = None,
+        recorder: SessionRecorder | None = None,
     ) -> None:
         self.settings = settings
         self.agent = agent
+        self.recorder = recorder
         self.console = console or Console()
         self.renderer = TerminalRenderer(self.console)
         agent.subscribe(self.renderer)
@@ -108,7 +112,10 @@ class ChatApp:
 
     def status_line(self) -> str:
         llm, mode = self.agent.llm, self.agent.policy.mode.value
-        return f"{llm.provider} · {llm.model} · {mode} mode"
+        line = f"{llm.provider} · {llm.model} · {mode} mode"
+        if self.recorder and self.recorder.meta.total_tokens:
+            line += f" · {usage_summary(self.recorder)}"
+        return line
 
     def print_banner(self) -> None:
         sandbox_problem = self.agent.tool_context.sandbox.check()
@@ -116,11 +123,36 @@ class ChatApp:
         body = (
             f"[bold]Hermes[/] {__version__}  [dim]·  {self.status_line()}[/]\n"
             f"[dim]Workspace[/] {self.settings.workspace_dir}\n"
-            f"[dim]Sandbox[/]   {sandbox}\n\n"
+            f"[dim]Sandbox[/]   {sandbox}\n"
+            f"{self._session_line()}\n"
             "[dim]Type a request, or /help for commands. "
             "Alt+Enter adds a new line, Ctrl+C interrupts.[/]"
         )
         self.console.print(Panel(body, border_style="cyan", expand=False))
+        self._print_recent_history()
+
+    def _session_line(self) -> str:
+        if self.recorder is None:
+            return ""
+        meta = self.recorder.meta
+        if meta.message_count:
+            return f"[dim]Session[/]   {meta.id} [dim](resumed: {meta.title})[/]\n"
+        return f"[dim]Session[/]   {meta.id}\n"
+
+    def _print_recent_history(self, exchanges: int = 2) -> None:
+        """After resuming, show the end of the conversation for context."""
+        visible = [
+            m
+            for m in self.agent.messages
+            if m.get("role") in ("user", "assistant") and m.get("content")
+        ]
+        for message in visible[-exchanges * 2 :]:
+            if message["role"] == "user":
+                self.console.print(f"[bold]❯[/] {message['content']}")  # noqa: RUF001
+            else:
+                self.console.print(Markdown(str(message["content"])))
+        if visible:
+            self.console.rule(style="dim")
 
     def _default_reader(self) -> ReadInput:
         if not sys.stdin.isatty():
@@ -205,8 +237,67 @@ def _mode(app: ChatApp, argument: str) -> None:
     app.console.print(f"Mode set to [cyan]{app.agent.policy.mode.value}[/].")
 
 
+def usage_summary(recorder: SessionRecorder) -> str:
+    meta = recorder.meta
+    text = f"{format_tokens(meta.total_tokens)} tokens"
+    if meta.cost_usd or not meta.unpriced_calls:
+        text += f" · ≈{format_cost(meta.cost_usd)}"
+    return text
+
+
+def _cost(app: ChatApp, _: str) -> None:
+    if app.recorder is None:
+        app.console.print("[dim]Usage is not being recorded.[/]")
+        return
+    meta = app.recorder.meta
+    table = Table(show_header=False, box=None, padding=(0, 2))
+    table.add_row("Input tokens", f"{meta.input_tokens:,}")
+    table.add_row("Output tokens", f"{meta.output_tokens:,}")
+    table.add_row("Estimated cost", format_cost(meta.cost_usd))
+    app.console.print(table)
+    if meta.unpriced_calls:
+        app.console.print(
+            f"[dim]{meta.unpriced_calls} call(s) used a model without a known price; "
+            f"add it to {app.settings.prices_file} for a complete estimate.[/]"
+        )
+
+
+def _sessions(app: ChatApp, _: str) -> None:
+    print_sessions(app.console, SessionStore(app.settings.sessions_dir))
+    app.console.print("[dim]Resume one with: hermes chat --resume <id>[/]")
+
+
+def print_sessions(console: Console, store: SessionStore, limit: int = 20) -> None:
+    sessions = store.list()
+    if not sessions:
+        console.print("[dim]No saved sessions yet.[/]")
+        return
+    table = Table(box=None, padding=(0, 1))
+    # The id is needed for --resume, so it must never be truncated.
+    table.add_column("ID", no_wrap=True, min_width=20)
+    table.add_column("Updated", no_wrap=True, min_width=16)
+    table.add_column("Msgs", justify="right", no_wrap=True)
+    table.add_column("Tokens", justify="right", no_wrap=True)
+    table.add_column("Cost", justify="right", no_wrap=True)
+    # The title gets whatever width is left; the other columns never shrink.
+    title_width = max(12, console.width - 66)
+    table.add_column("Title", overflow="ellipsis", no_wrap=True, max_width=title_width)
+    for meta in sessions[:limit]:
+        table.add_row(
+            f"[cyan]{meta.id}[/]",
+            meta.updated_at[:16].replace("T", " "),
+            str(meta.message_count),
+            format_tokens(meta.total_tokens),
+            format_cost(meta.cost_usd),
+            meta.title,
+        )
+    console.print(table)
+
+
 def _reset(app: ChatApp, _: str) -> None:
     app.agent.reset()
+    if app.recorder is not None:
+        app.recorder.start_new(app.agent.llm.provider, app.agent.llm.model)
     app.console.print("[dim]Started a new conversation.[/]")
 
 
@@ -224,6 +315,8 @@ _BUILTIN_COMMANDS = [
     Command("memory", "Show the persistent memory.", _memory),
     Command("model", "Show or switch the model.", _model, "[name]"),
     Command("mode", "Show or set the permission mode.", _mode, "[ask|auto|read-only]"),
+    Command("cost", "Show token usage and estimated cost.", _cost),
+    Command("sessions", "List saved sessions.", _sessions),
     Command("reset", "Start a new conversation.", _reset),
     Command("clear", "Clear the screen.", _clear),
     Command("exit", "Quit Hermes.", _exit),

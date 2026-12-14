@@ -16,10 +16,10 @@ wrote one shared CONTEXT_SUMMARY.md file that every session overwrote.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from .llm.base import LLMClient, Message
+from .llm.base import LLMClient, Message, Usage
 
 SUMMARY_KIND = "context_summary"
 
@@ -93,6 +93,8 @@ class ContextCompressor:
     summarize_after_messages: int = 20
     keep_recent_messages: int = 12
     max_summary_chars: int = 12_000
+    # Token usage of the most recent summary request, for cost tracking.
+    last_usage: Usage = field(default_factory=Usage)
 
     def should_compress(self, messages: list[Message]) -> bool:
         conversation = [m for m in messages if m.get("role") != "system"]
@@ -130,6 +132,7 @@ class ContextCompressor:
                 {"role": "user", "content": prompt},
             ]
         )
+        self.last_usage = completion.usage
         text = str(completion.message.get("content") or "").strip()
         return text[: self.max_summary_chars]
 

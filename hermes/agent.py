@@ -17,6 +17,7 @@ from .events import (
     ContextCompressed,
     Event,
     Listener,
+    LlmCallFinished,
     LlmCallStarted,
     TextDelta,
     ToolCallFinished,
@@ -25,7 +26,7 @@ from .events import (
     TurnFinished,
     TurnStarted,
 )
-from .llm.base import LLMClient, Message
+from .llm.base import LLMClient, Message, Usage
 from .tools import ToolContext, ToolRegistry, ToolResult
 
 INTERRUPTED_RESULT = "Error: the tool call was interrupted before it finished."
@@ -66,6 +67,7 @@ class Agent:
         # Without a policy every tool runs unattended (``auto`` mode).
         self.policy = policy or ApprovalPolicy(Mode.AUTO)
         self.messages: list[Message] = messages or [{"role": "system", "content": system_prompt}]
+        self.usage = Usage()  # cumulative for this agent's lifetime
         self._listeners: list[Listener] = []
         self._cancel = threading.Event()
 
@@ -129,11 +131,13 @@ class Agent:
         for step in range(1, self.max_steps + 1):
             self._check_cancelled()
             self.emit(LlmCallStarted(step))
+            started = time.perf_counter()
             completion = self.llm.complete(
                 self.messages,
                 self.available_tools().schemas(),
                 on_text=lambda text: self.emit(TextDelta(text)),
             )
+            self._record_usage(step, completion.usage, started, completion.stop_reason)
             message = completion.message
             self.messages.append(message)
 
@@ -219,9 +223,32 @@ class Agent:
     def _compress_if_needed(self) -> None:
         if self.compressor is None:
             return
+        started = time.perf_counter()
         self.messages, summarized = self.compressor.compress(self.messages)
         if summarized:
+            self._record_usage(0, self.compressor.last_usage, started, None, purpose="summary")
             self.emit(ContextCompressed(summarized))
+
+    def _record_usage(
+        self,
+        step: int,
+        usage: Usage,
+        started: float,
+        stop_reason: str | None,
+        purpose: str = "turn",
+    ) -> None:
+        self.usage += usage
+        self.emit(
+            LlmCallFinished(
+                step=step,
+                model=self.llm.model,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                stop_reason=stop_reason,
+                purpose=purpose,
+            )
+        )
 
     def _limit(self, text: str) -> str:
         if len(text) <= self.max_tool_output:

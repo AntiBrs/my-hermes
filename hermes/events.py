@@ -37,6 +37,19 @@ class LlmCallStarted(Event):
 
 
 @dataclass(frozen=True)
+class LlmCallFinished(Event):
+    """Token usage of one model request (a turn step, or a context summary)."""
+
+    step: int
+    model: str
+    input_tokens: int
+    output_tokens: int
+    duration_ms: int
+    stop_reason: str | None = None
+    purpose: str = "turn"
+
+
+@dataclass(frozen=True)
 class TextDelta(Event):
     """A fragment of the model's answer, for streaming display."""
 

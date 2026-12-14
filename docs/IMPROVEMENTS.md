@@ -2,7 +2,9 @@
 
 This document lists 10 proposed improvements for My Hermes. Each one says **what** would change, **why** it matters (for the project itself and for how it reads on a portfolio), **which files** it touches, **how** it would work, and **how we'll check** that it works.
 
-Nothing here has been implemented yet. We'll work through the ideas one at a time, and each implementation will get its own commit and a short explanation.
+> **Status (branch `poc-improvement`):** ideas 1–7 and the web UI (★) are implemented, one commit each. [CHANGES.md](CHANGES.md) explains every change file by file, and [ARCHITECTURE.md](ARCHITECTURE.md) describes the result. Ideas 8–10 are not implemented yet.
+>
+> The file links in this document point to the original proof of concept (commit `0f7444d`); those files were later replaced by the `hermes/` package.
 
 ---
 
@@ -29,19 +31,19 @@ Ideas 1 and 2 fix these. Ideas 3 to 10 add new capability.
 
 ## Summary
 
-| # | Idea | Type | Effort | Portfolio impact |
-|---|------|------|--------|------------------|
-| 1 | Fix the core bugs and harden memory | Fix | S | Medium (prerequisite) |
-| 2 | Test suite, linting and CI | Quality | M | **High** |
-| 3 | Restructure into a package with a tool registry | Architecture | M | High |
-| 4 | Rich terminal UI with streaming and slash commands | UX | M | **High** (looks great in a demo GIF) |
-| 5 | Human-in-the-loop approvals with diff previews | Safety and UX | M | High |
-| 6 | Multi-provider model support | Architecture | M | Medium-High |
-| 7 | Session tracing, token and cost tracking, resume | Observability | M | High |
-| 8 | Better tools: search, line ranges, persistent sandbox | Capability | M | Medium |
-| 9 | Skills loaded on demand | Capability | S | Medium |
-| 10 | Evaluation benchmark | Engineering rigour | L | **Very high** |
-| ★ | (Optional) Web UI with a live tool timeline | UX | L | Very high |
+| # | Idea | Type | Effort | Portfolio impact | Status |
+|---|------|------|--------|------------------|--------|
+| 1 | Fix the core bugs and harden memory | Fix | S | Medium (prerequisite) | Done |
+| 2 | Test suite, linting and CI | Quality | M | **High** | Done |
+| 3 | Restructure into a package with a tool registry | Architecture | M | High | Done |
+| 4 | Rich terminal UI with streaming and slash commands | UX | M | **High** (looks great in a demo GIF) | Done |
+| 5 | Human-in-the-loop approvals with diff previews | Safety and UX | M | High | Done |
+| 6 | Multi-provider model support | Architecture | M | Medium-High | Done |
+| 7 | Session tracing, token and cost tracking, resume | Observability | M | High | Done |
+| 8 | Better tools: search, line ranges, persistent sandbox | Capability | M | Medium | Not started |
+| 9 | Skills loaded on demand | Capability | S | Medium | Not started |
+| 10 | Evaluation benchmark | Engineering rigour | L | **Very high** | Not started |
+| ★ | (Optional) Web UI with a live tool timeline | UX | L | Very high | Done |
 
 Effort: S ≈ a few hours, M ≈ a day, L ≈ several days.
 

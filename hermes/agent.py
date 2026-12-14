@@ -157,7 +157,9 @@ class Agent:
         result = self.tools.execute(name, arguments, self.tool_context)
         self._finish_tool_call(call_id, name, result, started)
 
-    def _finish_tool_call(self, call_id: str, name: str, result: ToolResult, started: float) -> None:
+    def _finish_tool_call(
+        self, call_id: str, name: str, result: ToolResult, started: float
+    ) -> None:
         content = self._limit(result.content)
         self.messages.append(
             {"role": "tool", "tool_call_id": call_id, "name": name, "content": content}

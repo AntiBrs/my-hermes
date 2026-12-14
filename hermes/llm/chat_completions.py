@@ -89,8 +89,7 @@ class ChatCompletionsClient:
                 response = self._create(retry)
             except Exception as retry_error:
                 raise LLMError(
-                    "The model produced an invalid tool call twice. "
-                    "Try rephrasing the request."
+                    "The model produced an invalid tool call twice. Try rephrasing the request."
                 ) from retry_error
 
         choice = response.choices[0]
@@ -110,7 +109,9 @@ class ChatCompletionsClient:
         return self.client.chat.completions.create(**request)
 
 
-def create_groq_client(api_key: str | None, model: str, reasoning_effort: str | None) -> ChatCompletionsClient:
+def create_groq_client(
+    api_key: str | None, model: str, reasoning_effort: str | None
+) -> ChatCompletionsClient:
     if not api_key:
         raise LLMError("GROQ_API_KEY is not set. Add it to your .env file.")
     from groq import Groq

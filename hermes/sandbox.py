@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -156,16 +157,17 @@ class Sandbox:
             return None
         if any(marker in completed.stderr for marker in _ENGINE_ERRORS):
             return "Docker is not running. Start Docker Desktop to use execute_shell."
-        return f"Sandbox image '{self.image}' is missing. Build it with: docker build -t {self.image} ."
+        return (
+            f"Sandbox image '{self.image}' is missing. "
+            f"Build it with: docker build -t {self.image} ."
+        )
 
     @staticmethod
     def _force_remove(docker: str, container_name: str) -> None:
-        try:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             subprocess.run(
                 [docker, "rm", "--force", container_name],
                 capture_output=True,
                 timeout=10,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            pass

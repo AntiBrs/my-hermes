@@ -84,7 +84,9 @@ def edit_file(ctx: ToolContext, path: str, old_text: str, new_text: str) -> str:
     content = _read_text(ctx, path)
     occurrences = content.count(old_text)
     if occurrences == 0:
-        raise ToolError("old_text was not found in the file. Read the file and copy the text exactly.")
+        raise ToolError(
+            "old_text was not found in the file. Read the file and copy the text exactly."
+        )
     if occurrences > 1:
         raise ToolError(
             f"old_text occurs {occurrences} times. Include more surrounding text to make it unique."

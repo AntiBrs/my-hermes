@@ -187,7 +187,9 @@ class _ToolSpec:
     mutating: bool
 
 
-def tool(name: str | None = None, *, mutating: bool = False) -> Callable[[ToolFunction], ToolFunction]:
+def tool(
+    name: str | None = None, *, mutating: bool = False
+) -> Callable[[ToolFunction], ToolFunction]:
     """Mark a function as a tool. ``ToolRegistry.add`` turns it into a ``Tool``.
 
     The decorator only attaches metadata and returns the function unchanged,
@@ -260,4 +262,6 @@ class ToolRegistry:
         except ToolError as error:
             return ToolResult(False, f"Error: {error}")
         except Exception as error:  # a bug in a tool must not crash the agent
-            return ToolResult(False, f"Error: {name} failed unexpectedly: {type(error).__name__}: {error}")
+            return ToolResult(
+                False, f"Error: {name} failed unexpectedly: {type(error).__name__}: {error}"
+            )

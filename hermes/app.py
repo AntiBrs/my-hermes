@@ -19,7 +19,9 @@ from .tools import ToolContext, build_default_registry
 
 
 def create_llm(settings: Settings) -> LLMClient:
-    return create_groq_client(os.environ.get("GROQ_API_KEY"), settings.model, settings.reasoning_effort)
+    return create_groq_client(
+        os.environ.get("GROQ_API_KEY"), settings.model, settings.reasoning_effort
+    )
 
 
 def build_agent(

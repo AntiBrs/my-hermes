@@ -1,0 +1,88 @@
+"""Runtime settings, read from environment variables and an optional .env file."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _int(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be an integer, got {raw!r}.") from error
+
+
+def _path(env: Mapping[str, str], name: str, default: Path) -> Path:
+    raw = env.get(name)
+    return Path(raw).expanduser().resolve() if raw else default.resolve()
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Everything that can be configured, in one immutable object.
+
+    Settings are passed explicitly to the components that need them instead
+    of being imported as module-level constants. This keeps modules
+    importable without an API key and lets tests use temporary folders.
+    """
+
+    workspace_dir: Path
+    data_dir: Path
+    skills_dir: Path
+
+    model: str = "openai/gpt-oss-120b"
+    reasoning_effort: str | None = "medium"
+
+    max_agent_steps: int = 20
+    max_tool_output: int = 12_000
+
+    keep_recent_messages: int = 12
+    summarize_after_messages: int = 20
+    max_summary_chars: int = 12_000
+
+    sandbox_image: str = "my-hermes-sandbox:latest"
+    sandbox_timeout_seconds: int = 30
+
+    @property
+    def memory_file(self) -> Path:
+        return self.data_dir / "MEMORY.md"
+
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        root: Path = PROJECT_ROOT,
+    ) -> Settings:
+        """Build settings from the environment (loading .env when env is None)."""
+        if env is None:
+            load_dotenv(root / ".env")
+            env = os.environ
+
+        effort = env.get("HERMES_REASONING_EFFORT", "medium").strip()
+
+        return cls(
+            workspace_dir=_path(env, "HERMES_WORKSPACE", root / "workspace"),
+            data_dir=_path(env, "HERMES_DATA_DIR", root / "data"),
+            skills_dir=_path(env, "HERMES_SKILLS_DIR", root / "skills"),
+            model=env.get("HERMES_MODEL", "").strip() or cls.model,
+            reasoning_effort=effort or None,
+            max_agent_steps=_int(env, "HERMES_MAX_STEPS", cls.max_agent_steps),
+            sandbox_image=env.get("SANDBOX_IMAGE", cls.sandbox_image),
+            sandbox_timeout_seconds=_int(
+                env, "SANDBOX_TIMEOUT_SECONDS", cls.sandbox_timeout_seconds
+            ),
+        )
+
+    def ensure_dirs(self) -> None:
+        for directory in (self.workspace_dir, self.data_dir, self.skills_dir):
+            directory.mkdir(parents=True, exist_ok=True)

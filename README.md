@@ -27,10 +27,10 @@ On macOS or Linux:
 source .venv/bin/activate
 ```
 
-Install the packages:
+Install Hermes and its dependencies:
 
 ```bash
-pip install -r requirements.txt
+pip install -e .
 ```
 
 Copy `.env.example` to `.env`, then add your API key:
@@ -42,8 +42,10 @@ GROQ_API_KEY=your_key_here
 ## Run
 
 ```bash
-python agent.py
+hermes
 ```
+
+`python -m hermes` works as well.
 
 Enter a request at the prompt. Type `exit`, `quit`, or `/exit` to close the program.
 
@@ -68,7 +70,7 @@ Set `SANDBOX_IMAGE` in `.env` only if you build the image with a different tag.
 Place the source file in `workspace/`, then start Hermes from the project root:
 
 ```bash
-python agent.py
+hermes
 ```
 
 Ask it to run a command using a direct request such as:

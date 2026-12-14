@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "my-hermes"
+dynamic = ["version"]
+description = "A sandboxed AI coding assistant with a terminal and web interface."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "groq>=0.11",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+hermes = "hermes.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hermes.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["hermes*"]
